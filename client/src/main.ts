@@ -94,7 +94,7 @@ async function init(): Promise<void> {
   const btnVr = document.getElementById('btn-vr') as HTMLButtonElement;
 
   const params = new URLSearchParams(window.location.search);
-  const seed = parseSeed();
+  let seed = parseSeed();
   connectWebSocket(statusEl, seed);
 
   const renderer = new THREE.WebGLRenderer({
@@ -166,12 +166,12 @@ async function init(): Promise<void> {
 
   // Generate canyon world & match state
   const genStart = performance.now();
-  const generated = generateWorld(seed);
-  const genMs = Math.round(performance.now() - genStart);
+  let generated = generateWorld(seed);
+  let genMs = Math.round(performance.now() - genStart);
 
-  const match = new MatchState(generated.world, generated, seed);
+  let match = new MatchState(generated.world, generated, seed);
 
-  const chunkManager = new ChunkManager(
+  let chunkManager = new ChunkManager(
     generated.world,
     voxelMats.opaque,
     voxelMats.water,
@@ -180,16 +180,16 @@ async function init(): Promise<void> {
   scene.add(chunkManager.group);
   chunkManager.enqueueDirty();
 
-  const platformGroup = createPlatformPlaceholders(generated.platforms);
+  let platformGroup = createPlatformPlaceholders(generated.platforms);
   scene.add(platformGroup);
 
-  const northPlatforms = generated.platforms
+  let northPlatforms = generated.platforms
     .filter((p) => p.side === 0)
     .sort((a, b) => a.index - b.index);
-  const southPlatforms = generated.platforms
+  let southPlatforms = generated.platforms
     .filter((p) => p.side === 1)
     .sort((a, b) => a.index - b.index);
-  const spawnPlatform = northPlatforms[1] ?? generated.platforms[0];
+  let spawnPlatform = northPlatforms[1] ?? generated.platforms[0];
 
   const vrDebugPanel = new VrDebugPanel();
   const windFlag = new WindFlag();
@@ -278,12 +278,68 @@ async function init(): Promise<void> {
   };
 
   const startNewMatch = () => {
-    const nextUrl = new URL(window.location.href);
-    nextUrl.searchParams.set('seed', String(Math.floor(Math.random() * 1_000_000)));
-    nextUrl.searchParams.delete('autoshot');
-    nextUrl.searchParams.delete('overshoot');
-    nextUrl.searchParams.delete('bino');
-    window.location.href = nextUrl.toString();
+    seed = Math.floor(Math.random() * 1_000_000);
+    const t0 = performance.now();
+    generated = generateWorld(seed);
+    genMs = Math.round(performance.now() - t0);
+    match = new MatchState(generated.world, generated, seed);
+
+    scene.remove(chunkManager.group);
+    chunkManager.dispose();
+    chunkManager = new ChunkManager(
+      generated.world,
+      voxelMats.opaque,
+      voxelMats.water,
+      2,
+    );
+    scene.add(chunkManager.group);
+    chunkManager.enqueueDirty();
+
+    scene.remove(platformGroup);
+    platformGroup.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        obj.geometry.dispose();
+        if (Array.isArray(obj.material)) {
+          obj.material.forEach((m) => m.dispose());
+        } else {
+          obj.material.dispose();
+        }
+      }
+    });
+    platformGroup = createPlatformPlaceholders(generated.platforms);
+    scene.add(platformGroup);
+
+    northPlatforms = generated.platforms
+      .filter((p) => p.side === 0)
+      .sort((a, b) => a.index - b.index);
+    southPlatforms = generated.platforms
+      .filter((p) => p.side === 1)
+      .sort((a, b) => a.index - b.index);
+    spawnPlatform = northPlatforms[1] ?? generated.platforms[0];
+
+    baseHealthBars.clear();
+    projectiles.reset(generated.world, chunkManager);
+    pendingAiShot = null;
+    aiThinkTimer = 0;
+    placementRotation = 0;
+    binoculars.setActive(false);
+
+    playerRig.snapToPlatform(spawnPlatform);
+    windFlag.setPlatform(spawnPlatform);
+    opponentAvatar.setPlatform(southPlatforms[1] ?? generated.platforms[0]);
+    miniMap.rebuildRegion(generated.world);
+    syncUiAndMap();
+
+    try {
+      const nextUrl = new URL(window.location.href);
+      nextUrl.searchParams.set('seed', String(seed));
+      nextUrl.searchParams.delete('autoshot');
+      nextUrl.searchParams.delete('overshoot');
+      nextUrl.searchParams.delete('bino');
+      window.history.replaceState(null, '', nextUrl.toString());
+    } catch {
+      // Ignore history error in restricted contexts
+    }
   };
 
   vrMenu = new VrMenuPanel({

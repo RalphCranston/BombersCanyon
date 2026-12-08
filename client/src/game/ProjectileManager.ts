@@ -65,8 +65,8 @@ export function createBombArrowMesh(): THREE.Group {
 export class ProjectileManager {
   readonly group = new THREE.Group();
   private readonly arrows: ActiveArrow[] = [];
-  private readonly world: VoxelWorld;
-  private readonly chunkManager: ChunkManager;
+  private world: VoxelWorld;
+  private chunkManager: ChunkManager;
   private readonly explosionFX: ExplosionFX;
   private readonly soundFX: SoundFX;
   private readonly getPlayerPos: () => THREE.Vector3;
@@ -105,6 +105,16 @@ export class ProjectileManager {
 
   getWind(): Vec3 {
     return { ...this.wind };
+  }
+
+  reset(world: VoxelWorld, chunkManager: ChunkManager): void {
+    for (const arrow of this.arrows) {
+      this.group.remove(arrow.mesh);
+    }
+    this.arrows.length = 0;
+    this.accumulator = 0;
+    this.world = world;
+    this.chunkManager = chunkManager;
   }
 
   fire(origin: Vec3, velocity: Vec3, shooterSide: Side = 0): void {

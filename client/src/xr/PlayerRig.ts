@@ -220,6 +220,17 @@ export class PlayerRig {
     }
   }
 
+  snapToPlatform(platform: PlatformSite): void {
+    this.pendingPlatform = null;
+    this.fadeTimer = 0;
+    this.fadeMesh.visible = false;
+    this.currentPlatform = platform;
+    this.applyPlatformPose(platform);
+    if (!this.inVr) {
+      this.resetDesktopCamera();
+    }
+  }
+
   private applyPlatformPose(platform: PlatformSite): void {
     this.group.position.set(
       platform.x + 0.5,

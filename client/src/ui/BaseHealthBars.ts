@@ -62,6 +62,15 @@ export class BaseHealthBars {
     }
   }
 
+  clear(): void {
+    for (const slot of this.slots.values()) {
+      this.group.remove(slot.mesh);
+      (slot.mesh.material as THREE.Material).dispose();
+      slot.texture.dispose();
+    }
+    this.slots.clear();
+  }
+
   private redraw(slot: BarSlot, b: PlacedBase): void {
     const { ctx, canvas } = slot;
     ctx.clearRect(0, 0, canvas.width, canvas.height);
