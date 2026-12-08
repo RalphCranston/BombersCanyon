@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { VRButton } from 'three/examples/jsm/webxr/VRButton.js';
 import { generateWorld } from '@bombers/shared';
 import { ChunkManager } from './voxel/ChunkManager.js';
 import { createVoxelMaterials } from './render/VoxelMaterial.js';
@@ -34,6 +33,17 @@ function parseSeed(): number {
 }
 
 function connectWebSocket(statusEl: HTMLElement, seed: number): void {
+  const isDevOrServerPort =
+    window.location.port === '5173' ||
+    window.location.port === '5174' ||
+    window.location.port === '8443' ||
+    new URLSearchParams(window.location.search).has('ws');
+
+  if (!isDevOrServerPort || window.location.hostname.endsWith('.github.io')) {
+    statusEl.textContent = `Solo preview • Seed ${seed}`;
+    return;
+  }
+
   const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
   const url = `${proto}//${window.location.host}/ws`;
   const ws = new WebSocket(url);
@@ -61,6 +71,7 @@ function connectWebSocket(statusEl: HTMLElement, seed: number): void {
 
 async function init(): Promise<void> {
   const appEl = document.getElementById('app')!;
+  const landingEl = document.getElementById('landing')!;
   const statusEl = document.getElementById('status')!;
   const debugEl = document.getElementById('debug')!;
   const crosshairEl = document.getElementById('crosshair')!;
@@ -78,17 +89,51 @@ async function init(): Promise<void> {
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.xr.enabled = true;
+  renderer.xr.setReferenceSpaceType('local-floor');
   renderer.xr.setFramebufferScaleFactor(1.0);
   renderer.xr.setFoveation(1);
   appEl.appendChild(renderer.domElement);
 
-  // Hidden standard VRButton handles WebXR session negotiation & unsupported states
-  const vrButton = VRButton.createButton(renderer);
-  vrButton.style.display = 'none';
-  document.body.appendChild(vrButton);
+  let activeSession: XRSession | null = null;
+  btnVr.disabled = true;
+  btnVr.textContent = 'VR (Quest Browser)';
 
-  btnVr.addEventListener('click', () => {
-    vrButton.click();
+  if (navigator.xr) {
+    navigator.xr
+      .isSessionSupported('immersive-vr')
+      .then((supported) => {
+        if (supported) {
+          btnVr.disabled = false;
+          btnVr.textContent = 'Enter VR';
+        }
+      })
+      .catch(() => {
+        // Keep VR button disabled on unsupported browsers
+      });
+  }
+
+  btnVr.addEventListener('click', async () => {
+    if (activeSession) {
+      await activeSession.end();
+      return;
+    }
+    if (!navigator.xr) return;
+    try {
+      const session = await navigator.xr.requestSession('immersive-vr', {
+        optionalFeatures: ['local-floor', 'bounded-floor'],
+      });
+      activeSession = session;
+      landingEl.style.display = 'none';
+      btnVr.textContent = 'Exit VR';
+      session.addEventListener('end', () => {
+        activeSession = null;
+        landingEl.style.display = '';
+        btnVr.textContent = 'Enter VR';
+      });
+      await renderer.xr.setSession(session);
+    } catch (err) {
+      statusEl.textContent = `VR launch failed: ${String(err)}`;
+    }
   });
 
   btnCpu.addEventListener('click', () => {

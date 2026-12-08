@@ -3,6 +3,9 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+    <meta name="theme-color" content="#1a1f29" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="icon" href="./icon.svg" type="image/svg+xml" />
     <title>Bombers' Canyon</title>
     <style>
       * {
@@ -66,6 +69,10 @@
       #landing button:hover {
         background: #b45309;
       }
+      #landing button:disabled {
+        opacity: 0.45;
+        cursor: not-allowed;
+      }
       #landing button.secondary {
         background: #334155;
       }
@@ -122,5 +129,12 @@
     <div id="debug"></div>
     <div id="crosshair"></div>
     <script type="module" src="/src/main.ts"></script>
+    <script>
+      if ('serviceWorker' in navigator && location.protocol === 'https:' && location.port !== '5173') {
+        window.addEventListener('load', () => {
+          navigator.serviceWorker.register('./sw.js').catch(() => {});
+        });
+      }
+    </script>
   </body>
 </html>

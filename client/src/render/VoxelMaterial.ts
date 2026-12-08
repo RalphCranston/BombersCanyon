@@ -26,7 +26,7 @@ async function loadImagePixels(url: string, size: number): Promise<Uint8ClampedA
 }
 
 export async function createVoxelMaterials(fogColor: THREE.Color): Promise<VoxelMaterials> {
-  const manifestRes = await fetch('/assets/blocks/manifest.json');
+  const manifestRes = await fetch('./assets/blocks/manifest.json');
   if (!manifestRes.ok) {
     throw new Error(`Failed to load block manifest: ${manifestRes.status}`);
   }
@@ -35,7 +35,7 @@ export async function createVoxelMaterials(fogColor: THREE.Color): Promise<Voxel
   const depth = manifest.tiles.length;
 
   const pixelArrays = await Promise.all(
-    manifest.tiles.map((name) => loadImagePixels(`/assets/blocks/${name}.png`, size)),
+    manifest.tiles.map((name) => loadImagePixels(`./assets/blocks/${name}.png`, size)),
   );
 
   const combined = new Uint8Array(size * size * 4 * depth);

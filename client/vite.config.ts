@@ -5,6 +5,7 @@ import path from 'node:path';
 const useHttp = process.env.BC_HTTP === '1';
 
 export default defineConfig({
+  base: './',
   plugins: useHttp ? [] : [basicSsl()],
   resolve: {
     alias: {

@@ -47,7 +47,7 @@ export async function setupSky(scene: THREE.Scene): Promise<SkySetup> {
 
   let meta: SkyMetadata = {};
   try {
-    const res = await fetch('/assets/sky.json');
+    const res = await fetch('./assets/sky.json');
     if (res.ok) {
       meta = (await res.json()) as SkyMetadata;
       if (meta.horizonColor) {
@@ -74,7 +74,7 @@ export async function setupSky(scene: THREE.Scene): Promise<SkySetup> {
   if (meta.source !== 'fallback') {
     try {
       const tex = await new Promise<THREE.Texture>((resolve, reject) => {
-        new THREE.TextureLoader().load('/assets/sky.jpg', resolve, undefined, reject);
+        new THREE.TextureLoader().load('./assets/sky.jpg', resolve, undefined, reject);
       });
       tex.mapping = THREE.EquirectangularReflectionMapping;
       tex.colorSpace = THREE.SRGBColorSpace;
