@@ -4,11 +4,14 @@ import {
   BASE_KINDS,
   createPlacedBase,
   evaluateBaseDamage,
+  settleBasesAfterCrater,
   stampBase,
   validateBasePlacement,
   type BaseDamageEvent,
+  type BaseKind,
   type PlacedBase,
   type PlacementCheck,
+  type SlippedBaseEvent,
 } from './bases.js';
 import type { VoxelPatch } from './explosion.js';
 import type { Side } from './platforms.js';
@@ -27,6 +30,7 @@ export interface ShotRecord {
 
 export interface ImpactResolution {
   damageEvents: BaseDamageEvent[];
+  slippedEvents: SlippedBaseEvent[];
   revealedPatches: VoxelPatch[];
   winner: Side | null;
 }
@@ -95,8 +99,14 @@ export class MatchState {
     return this.phase === 'PLAYER_TURN';
   }
 
-  validatePlayerPlacement(x: number, z: number): PlacementCheck {
-    return validateBasePlacement(this.world, this.generated, 0, x, z, this.playerBases);
+  getNextBaseKind(): BaseKind | null {
+    if (this.playerBases.length >= BASES_PER_SIDE) return null;
+    return BASE_KINDS[this.playerBases.length % BASE_KINDS.length];
+  }
+
+  validatePlayerPlacement(x: number, z: number, rotation: 0 | 1 | 2 | 3 = 0): PlacementCheck {
+    const kind = this.getNextBaseKind() ?? 'cottage';
+    return validateBasePlacement(this.world, this.generated, 0, x, z, this.playerBases, kind, rotation);
   }
 
   placePlayerBase(
@@ -107,7 +117,7 @@ export class MatchState {
     if (!this.canPlayerPlace()) {
       return { ok: false, reason: 'Not in placement phase', patches: [] };
     }
-    const check = this.validatePlayerPlacement(x, z);
+    const check = this.validatePlayerPlacement(x, z, rotation);
     if (!check.valid) {
       return { ok: false, reason: check.reason, patches: [] };
     }
@@ -137,6 +147,8 @@ export class MatchState {
     const auto = placeSideBases(this.world, this.generated, 0, this.seed + 55, false);
     for (const candidate of auto) {
       if (this.playerBases.length >= BASES_PER_SIDE) break;
+      const idx = this.playerBases.length;
+      const kind = BASE_KINDS[idx % BASE_KINDS.length];
       const check = validateBasePlacement(
         this.world,
         this.generated,
@@ -144,10 +156,10 @@ export class MatchState {
         candidate.x,
         candidate.z,
         this.playerBases,
+        kind,
+        candidate.rotation,
       );
       if (!check.valid) continue;
-      const idx = this.playerBases.length;
-      const kind = BASE_KINDS[idx % BASE_KINDS.length];
       const base = createPlacedBase(
         `s0-${idx}-${kind}`,
         0,
@@ -189,12 +201,17 @@ export class MatchState {
     shooterSide: Side,
   ): ImpactResolution {
     let damageEvents: BaseDamageEvent[] = [];
+    let slippedEvents: SlippedBaseEvent[] = [];
     const revealedPatches: VoxelPatch[] = [];
 
     if (hitType === 'terrain') {
       damageEvents = evaluateBaseDamage(this.world, this.allBases, impact, 4.5);
       for (const ev of damageEvents) {
         revealedPatches.push(...ev.revealedPatches);
+      }
+      slippedEvents = settleBasesAfterCrater(this.world, this.allBases, impact, 4.5);
+      for (const sev of slippedEvents) {
+        revealedPatches.push(...sev.patches);
       }
     }
 
@@ -213,7 +230,7 @@ export class MatchState {
       this.resolvingSettleTimer = 2.2;
     }
 
-    return { damageEvents, revealedPatches, winner };
+    return { damageEvents, slippedEvents, revealedPatches, winner };
   }
 
   checkWinner(): Side | null {

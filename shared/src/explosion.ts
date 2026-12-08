@@ -76,6 +76,35 @@ export function carveCrater(
     }
   }
 
+  // Loose-earth gravity settle: overhanging soil/sand/gravel slumps into the crater
+  const looseSet = new Set<BlockId>([
+    BlockId.GRASS,
+    BlockId.DIRT,
+    BlockId.SAND,
+    BlockId.GRAVEL,
+  ]);
+  const settleMaxY = Math.min(WORLD_Y - 1, maxY + 4);
+  for (let z = minZ; z <= maxZ; z++) {
+    for (let x = minX; x <= maxX; x++) {
+      if (Math.hypot(x + 0.5 - center.x, z + 0.5 - center.z) > radius + 1.5) continue;
+      for (let y = 2; y <= settleMaxY; y++) {
+        const b = world.get(x, y, z);
+        if (!looseSet.has(b)) continue;
+        let destY = y;
+        while (destY > 1 && world.get(x, destY - 1, z) === BlockId.AIR) {
+          destY--;
+        }
+        if (destY < y) {
+          world.set(x, y, z, BlockId.AIR, true);
+          patches.push({ x, y, z, b: BlockId.AIR });
+          const landed = b === BlockId.GRASS ? BlockId.DIRT : b;
+          world.set(x, destY, z, landed, true);
+          patches.push({ x, y: destY, z, b: landed });
+        }
+      }
+    }
+  }
+
   return {
     patches,
     removed,

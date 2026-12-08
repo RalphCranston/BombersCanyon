@@ -6,15 +6,31 @@ import type { Side } from './platforms.js';
 import type { GeneratedWorld } from './terrain.js';
 import { VoxelWorld } from './world.js';
 
-export type BaseKind = 'cottage' | 'watchtower' | 'barn' | 'windmill' | 'bunker';
+export type BaseKind = 'fortress' | 'barn' | 'windmill' | 'cottage' | 'watchtower';
 
 export const BASE_KINDS: readonly BaseKind[] = [
-  'cottage',
-  'watchtower',
+  'fortress',
   'barn',
   'windmill',
-  'bunker',
+  'cottage',
+  'watchtower',
 ];
+
+export interface BaseSpec {
+  label: string;
+  width: number;
+  depth: number;
+  height: number;
+  maxHp: number;
+}
+
+export const BASE_SPECS: Record<BaseKind, BaseSpec> = {
+  fortress: { label: 'Fortress', width: 9, depth: 7, height: 7, maxHp: 160 },
+  barn: { label: 'Barn', width: 7, depth: 5, height: 6, maxHp: 130 },
+  windmill: { label: 'Windmill', width: 5, depth: 5, height: 8, maxHp: 110 },
+  cottage: { label: 'Cottage', width: 5, depth: 5, height: 5, maxHp: 90 },
+  watchtower: { label: 'Watchtower', width: 3, depth: 3, height: 6, maxHp: 70 },
+};
 
 export interface BaseVoxel {
   dx: number;
@@ -53,14 +69,105 @@ export interface BaseDamageEvent {
   revealedPatches: VoxelPatch[];
 }
 
+export interface SlippedBaseEvent {
+  base: PlacedBase;
+  drop: number;
+  fallDamage: number;
+  patches: VoxelPatch[];
+}
+
 function buildTemplates(): Record<BaseKind, BaseVoxel[]> {
+  // 1. Fortress (9x7x7) - Flagship Battleship target
+  const fortress: BaseVoxel[] = [];
+  for (let dy = 0; dy < 4; dy++) {
+    for (let dz = -3; dz <= 3; dz++) {
+      for (let dx = -4; dx <= 4; dx++) {
+        const outer = Math.abs(dx) === 4 || Math.abs(dz) === 3;
+        const corner = Math.abs(dx) >= 3 && Math.abs(dz) >= 2;
+        if (!outer && dy > 0 && !(dy === 2 && Math.abs(dx) <= 2 && Math.abs(dz) <= 1)) continue;
+        if (dy < 2 && dz === 3 && Math.abs(dx) <= 1) continue; // gate
+        fortress.push({
+          dx,
+          dy,
+          dz,
+          block: corner ? BlockId.COBBLE : dy === 0 ? BlockId.STONE : BlockId.PLANK,
+        });
+      }
+    }
+  }
+  for (const cx of [-4, 4]) {
+    for (const cz of [-3, 3]) {
+      for (let dy = 4; dy <= 6; dy++) {
+        fortress.push({ dx: cx, dy, dz: cz, block: dy === 6 ? BlockId.ROOF_TILE : BlockId.COBBLE });
+      }
+    }
+  }
+  for (let dx = -3; dx <= 3; dx += 2) {
+    fortress.push({ dx, dy: 4, dz: -3, block: BlockId.COBBLE });
+    fortress.push({ dx, dy: 4, dz: 3, block: BlockId.COBBLE });
+  }
+
+  // 2. Barn (7x5x6)
+  const barn: BaseVoxel[] = [];
+  for (let dy = 0; dy < 4; dy++) {
+    for (let dz = -2; dz <= 2; dz++) {
+      for (let dx = -3; dx <= 3; dx++) {
+        const edge = Math.abs(dx) === 3 || Math.abs(dz) === 2;
+        if (!edge) continue;
+        if (dy < 2 && dz === 2 && dx === 0) continue;
+        barn.push({
+          dx,
+          dy,
+          dz,
+          block:
+            dy === 0
+              ? BlockId.COBBLE
+              : Math.abs(dx) === 3 && Math.abs(dz) === 2
+                ? BlockId.LOG_OAK
+                : BlockId.ROOF_TILE,
+        });
+      }
+    }
+  }
+  for (let dz = -2; dz <= 2; dz++) {
+    for (let dx = -3; dx <= 3; dx++) {
+      barn.push({ dx, dy: 4, dz, block: BlockId.PLANK });
+    }
+    for (let dx = -1; dx <= 1; dx++) {
+      barn.push({ dx, dy: 5, dz, block: BlockId.PLANK });
+    }
+  }
+
+  // 3. Windmill (5x5x8)
+  const windmill: BaseVoxel[] = [];
+  for (let dy = 0; dy < 6; dy++) {
+    for (let dz = -1; dz <= 1; dz++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        if (dx === 0 && dz === 0 && dy < 5) continue;
+        windmill.push({
+          dx,
+          dy,
+          dz,
+          block: dy < 2 ? BlockId.STONE : BlockId.PLANK,
+        });
+      }
+    }
+  }
+  for (const s of [-2, -1, 1, 2]) {
+    windmill.push({ dx: s, dy: 5, dz: 2, block: BlockId.LOG_OAK });
+    windmill.push({ dx: 0, dy: 5 + s, dz: 2, block: BlockId.LOG_OAK });
+  }
+  windmill.push({ dx: 0, dy: 5, dz: 2, block: BlockId.COBBLE });
+  windmill.push({ dx: 0, dy: 6, dz: 0, block: BlockId.ROOF_TILE });
+
+  // 4. Cottage (5x5x5)
   const cottage: BaseVoxel[] = [];
   for (let dy = 0; dy < 3; dy++) {
     for (let dz = -2; dz <= 2; dz++) {
       for (let dx = -2; dx <= 2; dx++) {
         const edge = Math.abs(dx) === 2 || Math.abs(dz) === 2;
         if (!edge) continue;
-        if (dy === 1 && dz === 2 && dx === 0) continue; // doorway
+        if (dy === 1 && dz === 2 && dx === 0) continue;
         const corner = Math.abs(dx) === 2 && Math.abs(dz) === 2;
         cottage.push({
           dx,
@@ -80,6 +187,7 @@ function buildTemplates(): Record<BaseKind, BaseVoxel[]> {
     }
   }
 
+  // 5. Watchtower (3x3x6) - Smallest Battleship target
   const watchtower: BaseVoxel[] = [];
   for (let dy = 0; dy < 5; dy++) {
     for (let dz = -1; dz <= 1; dz++) {
@@ -95,88 +203,26 @@ function buildTemplates(): Record<BaseKind, BaseVoxel[]> {
       }
     }
   }
-  for (let dz = -2; dz <= 2; dz++) {
-    for (let dx = -2; dx <= 2; dx++) {
-      if (Math.abs(dx) === 2 || Math.abs(dz) === 2) {
-        watchtower.push({ dx, dy: 5, dz, block: BlockId.ROOF_TILE });
-      }
-    }
-  }
-  watchtower.push({ dx: 0, dy: 5, dz: 0, block: BlockId.ROOF_TILE });
-
-  const barn: BaseVoxel[] = [];
-  for (let dy = 0; dy < 3; dy++) {
-    for (let dz = -2; dz <= 2; dz++) {
-      for (let dx = -2; dx <= 2; dx++) {
-        const edge = Math.abs(dx) === 2 || Math.abs(dz) === 2;
-        if (!edge) continue;
-        if (dy < 2 && dz === 2 && Math.abs(dx) === 0) continue;
-        barn.push({
-          dx,
-          dy,
-          dz,
-          block: dy === 0 ? BlockId.COBBLE : BlockId.ROOF_TILE,
-        });
-      }
-    }
-  }
-  for (let dz = -2; dz <= 2; dz++) {
-    for (let dx = -2; dx <= 2; dx++) {
-      barn.push({ dx, dy: 3, dz, block: BlockId.PLANK });
-    }
-    for (let dx = -1; dx <= 1; dx++) {
-      barn.push({ dx, dy: 4, dz, block: BlockId.PLANK });
-    }
-  }
-
-  const windmill: BaseVoxel[] = [];
-  for (let dy = 0; dy < 5; dy++) {
-    for (let dz = -1; dz <= 1; dz++) {
-      for (let dx = -1; dx <= 1; dx++) {
-        if (dx === 0 && dz === 0 && dy < 4) continue;
-        windmill.push({
-          dx,
-          dy,
-          dz,
-          block: dy < 2 ? BlockId.STONE : BlockId.PLANK,
-        });
-      }
-    }
-  }
-  // Sail arms facing +Z
-  for (const s of [-2, -1, 1, 2]) {
-    windmill.push({ dx: s, dy: 4, dz: 2, block: BlockId.LOG_OAK });
-    windmill.push({ dx: 0, dy: 4 + s, dz: 2, block: BlockId.LOG_OAK });
-  }
-  windmill.push({ dx: 0, dy: 4, dz: 2, block: BlockId.COBBLE });
-  windmill.push({ dx: 0, dy: 5, dz: 0, block: BlockId.ROOF_TILE });
-
-  const bunker: BaseVoxel[] = [];
-  for (let dy = 0; dy < 2; dy++) {
-    for (let dz = -2; dz <= 2; dz++) {
-      for (let dx = -2; dx <= 2; dx++) {
-        const edge = Math.abs(dx) === 2 || Math.abs(dz) === 2;
-        if (!edge && dy === 0) continue;
-        if (dy === 1 && dz === 2 && Math.abs(dx) <= 1) continue;
-        bunker.push({
-          dx,
-          dy,
-          dz,
-          block: dy === 1 && !edge ? BlockId.COBBLE : BlockId.STONE,
-        });
-      }
-    }
-  }
   for (let dz = -1; dz <= 1; dz++) {
     for (let dx = -1; dx <= 1; dx++) {
-      bunker.push({ dx, dy: 2, dz, block: BlockId.COBBLE });
+      watchtower.push({ dx, dy: 5, dz, block: BlockId.ROOF_TILE });
     }
   }
 
-  return { cottage, watchtower, barn, windmill, bunker };
+  return { fortress, barn, windmill, cottage, watchtower };
 }
 
 export const BASE_TEMPLATES: Record<BaseKind, BaseVoxel[]> = buildTemplates();
+
+export function getRotatedHalfExtents(
+  kind: BaseKind,
+  rotation: 0 | 1 | 2 | 3,
+): { halfX: number; halfZ: number } {
+  const spec = BASE_SPECS[kind];
+  const rx = Math.floor(spec.width / 2);
+  const rz = Math.floor(spec.depth / 2);
+  return rotation % 2 === 1 ? { halfX: rz, halfZ: rx } : { halfX: rx, halfZ: rz };
+}
 
 function rotateOffset(dx: number, dz: number, rot: 0 | 1 | 2 | 3): [number, number] {
   if (rot === 0) return [dx, dz];
@@ -212,6 +258,7 @@ export function createPlacedBase(
   rotation: 0 | 1 | 2 | 3,
 ): PlacedBase {
   const totalVoxels = BASE_TEMPLATES[kind].length;
+  const maxHp = BASE_SPECS[kind].maxHp;
   return {
     id,
     side,
@@ -220,8 +267,8 @@ export function createPlacedBase(
     y,
     z,
     rotation,
-    hp: 100,
-    maxHp: 100,
+    hp: maxHp,
+    maxHp,
     revealed: side === 0,
     destroyed: false,
     totalVoxels,
@@ -236,24 +283,31 @@ export function validateBasePlacement(
   x: number,
   z: number,
   existingBases: readonly PlacedBase[],
+  kind: BaseKind = 'cottage',
+  rotation: 0 | 1 | 2 | 3 = 0,
 ): PlacementCheck {
-  if (x < 4 || x >= WORLD_X - 4 || z < 4 || z >= WORLD_Z - 4) {
+  const { halfX, halfZ } = getRotatedHalfExtents(kind, rotation);
+
+  if (
+    x < halfX + 2 ||
+    x >= WORLD_X - halfX - 2 ||
+    z < halfZ + 2 ||
+    z >= WORLD_Z - halfZ - 2
+  ) {
     return { valid: false, reason: 'Out of bounds', y: 0 };
   }
 
   const cz = generated.canyonCenterZ(x);
   const hw = generated.canyonHalfWidth(x);
-  // Own side only (allows ledges up to 12m inside the canyon rim)
   const onOwnSide = side === 0 ? z < cz - hw + 12 : z > cz + hw - 12;
   if (!onOwnSide) {
     return { valid: false, reason: 'Must place on your side', y: 0 };
   }
 
-  // Ground height & flatness across 5x5 footprint
   let minH = WORLD_Y;
   let maxH = 0;
-  for (let dz = -2; dz <= 2; dz++) {
-    for (let dx = -2; dx <= 2; dx++) {
+  for (let dz = -halfZ; dz <= halfZ; dz++) {
+    for (let dx = -halfX; dx <= halfX; dx++) {
       const h = terrainSurfaceHeight(world, x + dx, z + dz);
       if (h < minH) minH = h;
       if (h > maxH) maxH = h;
@@ -261,23 +315,24 @@ export function validateBasePlacement(
   }
 
   const centerH = terrainSurfaceHeight(world, x, z);
-  if (centerH <= WATER_LEVEL + 1 || centerH >= WORLD_Y - 8) {
+  if (centerH <= WATER_LEVEL + 1 || centerH >= WORLD_Y - 9) {
     return { valid: false, reason: 'Invalid elevation', y: centerH + 1 };
   }
 
-  if (maxH - minH > 3) {
+  const maxSlope = kind === 'fortress' || kind === 'barn' ? 4 : 3;
+  if (maxH - minH > maxSlope) {
     return { valid: false, reason: 'Ground too steep', y: centerH + 1 };
   }
 
   for (const p of generated.platforms) {
-    if (Math.hypot(x - p.x, z - p.z) < 9) {
+    if (Math.hypot(x - p.x, z - p.z) < 9 + halfX * 0.5) {
       return { valid: false, reason: 'Too close to platform', y: centerH + 1 };
     }
   }
 
   for (const b of existingBases) {
-    if (b.side === side && Math.hypot(x - b.x, z - b.z) < 15) {
-      return { valid: false, reason: 'Need 15m spacing', y: centerH + 1 };
+    if (b.side === side && Math.hypot(x - b.x, z - b.z) < 14) {
+      return { valid: false, reason: 'Need 14m spacing', y: centerH + 1 };
     }
   }
 
@@ -308,13 +363,13 @@ export function stampBase(
   skipInsideRadius?: { center: Vec3; radius: number },
 ): VoxelPatch[] {
   const patches: VoxelPatch[] = [];
+  const { halfX, halfZ } = getRotatedHalfExtents(base.kind, base.rotation);
 
-  // Clear trees/leaves immediately in 5x5 above base.y and level shallow foundation under base
-  for (let dz = -2; dz <= 2; dz++) {
-    for (let dx = -2; dx <= 2; dx++) {
+  for (let dz = -halfZ; dz <= halfZ; dz++) {
+    for (let dx = -halfX; dx <= halfX; dx++) {
       const wx = base.x + dx;
       const wz = base.z + dz;
-      for (let y = base.y; y < Math.min(WORLD_Y, base.y + 8); y++) {
+      for (let y = base.y; y < Math.min(WORLD_Y, base.y + 9); y++) {
         const cur = world.get(wx, y, wz);
         if (
           cur === BlockId.LOG_OAK ||
@@ -370,13 +425,12 @@ export function evaluateBaseDamage(
       base.y + 2 - center.y,
       base.z + 0.5 - center.z,
     );
-    if (baseDist > radius + 7.5) continue;
+    if (baseDist > radius + 9.5) continue;
 
     const voxels = getBaseWorldVoxels(base);
     const splashDmg = baseDist < 7.5 ? Math.round(15 * (1 - baseDist / 7.5)) : 0;
 
     if (!base.revealed) {
-      // Unrevealed enemy base: compute how many template cells fall inside crater radius
       let destroyedCount = 0;
       for (const v of voxels) {
         const vd = Math.hypot(
@@ -390,14 +444,15 @@ export function evaluateBaseDamage(
       }
       if (destroyedCount === 0 && splashDmg === 0) continue;
 
-      const voxelDmg = Math.round(250 * (destroyedCount / Math.max(1, base.totalVoxels)));
+      const voxelDmg = Math.round(
+        base.maxHp * 2.2 * (destroyedCount / Math.max(1, base.totalVoxels)),
+      );
       const dmg = Math.max(1, voxelDmg + splashDmg);
 
       base.revealed = true;
       base.hp = Math.max(0, base.hp - dmg);
       base.aliveVoxels = Math.max(0, base.totalVoxels - destroyedCount);
 
-      // Stamp surviving voxels into the world now that the base is revealed
       const revealedPatches = stampBase(world, base, true, { center, radius: radius + 0.65 });
 
       let newlyDestroyed = false;
@@ -416,7 +471,6 @@ export function evaluateBaseDamage(
       continue;
     }
 
-    // Already stamped base: count surviving solid template voxels in world
     let newAlive = 0;
     for (const v of voxels) {
       if (BLOCK_LIST[world.get(v.x, v.y, v.z)].solid) {
@@ -426,7 +480,9 @@ export function evaluateBaseDamage(
 
     const destroyedDelta = Math.max(0, base.aliveVoxels - newAlive);
     base.aliveVoxels = newAlive;
-    const voxelDmg = Math.round(250 * (destroyedDelta / Math.max(1, base.totalVoxels)));
+    const voxelDmg = Math.round(
+      base.maxHp * 2.2 * (destroyedDelta / Math.max(1, base.totalVoxels)),
+    );
     const dmg = voxelDmg + splashDmg;
     if (dmg <= 0) continue;
 
@@ -447,4 +503,91 @@ export function evaluateBaseDamage(
   }
 
   return events;
+}
+
+export function settleBasesAfterCrater(
+  world: VoxelWorld,
+  bases: PlacedBase[],
+  center: Vec3,
+  radius = 4.5,
+): SlippedBaseEvent[] {
+  const slipped: SlippedBaseEvent[] = [];
+
+  for (const base of bases) {
+    if (base.side === 1 && !base.revealed) continue;
+    const baseDist = Math.hypot(
+      base.x + 0.5 - center.x,
+      base.y + 2 - center.y,
+      base.z + 0.5 - center.z,
+    );
+    if (baseDist > radius + 9.5) continue;
+
+    const surviving: Array<{ x: number; y: number; z: number; block: BlockId }> = [];
+    for (const v of getBaseWorldVoxels(base)) {
+      if (!world.inBounds(v.x, v.y, v.z)) continue;
+      const cur = world.get(v.x, v.y, v.z);
+      if (BLOCK_LIST[cur].solid) {
+        surviving.push({ x: v.x, y: v.y, z: v.z, block: cur });
+      }
+    }
+    if (surviving.length === 0) continue;
+
+    const { halfX, halfZ } = getRotatedHalfExtents(base.kind, base.rotation);
+    let totalCols = 0;
+    let unsupportedCols = 0;
+    let sumSupportY = 0;
+
+    for (let dz = -halfZ; dz <= halfZ; dz++) {
+      for (let dx = -halfX; dx <= halfX; dx++) {
+        const wx = base.x + dx;
+        const wz = base.z + dz;
+        if (wx < 0 || wx >= WORLD_X || wz < 0 || wz >= WORLD_Z) continue;
+        totalCols++;
+
+        let supportY = 0;
+        for (let y = base.y - 1; y >= 1; y--) {
+          if (BLOCK_LIST[world.get(wx, y, wz)].solid) {
+            supportY = y;
+            break;
+          }
+        }
+        if (supportY < base.y - 1) {
+          unsupportedCols++;
+        }
+        sumSupportY += supportY;
+      }
+    }
+
+    if (totalCols === 0 || unsupportedCols / totalCols < 0.38) continue;
+
+    const targetBaseY = Math.max(2, Math.round(sumSupportY / totalCols) + 1);
+    if (targetBaseY >= base.y) continue;
+
+    const drop = base.y - targetBaseY;
+    const patches: VoxelPatch[] = [];
+
+    for (const sv of surviving) {
+      world.set(sv.x, sv.y, sv.z, BlockId.AIR, true);
+      patches.push({ x: sv.x, y: sv.y, z: sv.z, b: BlockId.AIR });
+    }
+
+    base.y = targetBaseY;
+
+    for (const sv of surviving) {
+      const ny = sv.y - drop;
+      if (ny < 1) continue;
+      world.set(sv.x, ny, sv.z, sv.block, true);
+      patches.push({ x: sv.x, y: ny, z: sv.z, b: sv.block });
+    }
+
+    const fallDamage = !base.destroyed ? drop * 12 : 0;
+    if (fallDamage > 0) {
+      base.hp = Math.max(0, base.hp - fallDamage);
+      if (base.hp === 0) base.destroyed = true;
+    }
+
+    slipped.push({ base, drop, fallDamage, patches });
+  }
+
+  return slipped;
 }

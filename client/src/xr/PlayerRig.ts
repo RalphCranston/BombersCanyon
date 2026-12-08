@@ -27,6 +27,8 @@ export class PlayerRig {
   private stickZoomCooldown = 0;
   private rightTriggerNow = false;
   private rightTriggerPrev = false;
+  private leftGripNow = false;
+  private rightGripNow = false;
 
   private readonly fadeMesh: THREE.Mesh;
   private fadeTimer = 0;
@@ -195,6 +197,10 @@ export class PlayerRig {
     return false;
   }
 
+  isGripPressed(hand: Handedness): boolean {
+    return hand === 'left' ? this.leftGripNow : this.rightGripNow;
+  }
+
   pulseHaptics(hand: Handedness, intensity: number, durationMs: number): void {
     const src = hand === 'left' ? this.leftInputSource : this.rightInputSource;
     const actuator = src?.gamepad?.hapticActuators?.[0] as
@@ -304,6 +310,8 @@ export class PlayerRig {
 
     this.rightTriggerPrev = this.rightTriggerNow;
     this.rightTriggerNow = false;
+    this.leftGripNow = false;
+    this.rightGripNow = false;
     if (this.stickZoomCooldown > 0) this.stickZoomCooldown -= dt;
 
     for (const source of session.inputSources) {
@@ -311,6 +319,7 @@ export class PlayerRig {
         this.leftInputSource = source;
         const gp = source.gamepad;
         if (!gp) continue;
+        this.leftGripNow = Boolean(gp.buttons[1]?.pressed);
 
         // Button 3: thumbstick click -> FPS panel
         const stickPressed = Boolean(gp.buttons[3]?.pressed);
@@ -330,6 +339,7 @@ export class PlayerRig {
         const gp = source.gamepad;
         this.rightTriggerNow = Boolean(gp?.buttons[0]?.pressed);
         if (!gp) continue;
+        this.rightGripNow = Boolean(gp.buttons[1]?.pressed);
 
         // Button 5 (B) -> Binoculars toggle
         const bPressed = Boolean(gp.buttons[5]?.pressed);

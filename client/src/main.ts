@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import {
+  BASE_SPECS,
   MatchState,
   generateWorld,
   stampBase,
@@ -228,6 +229,7 @@ async function init(): Promise<void> {
     vrMenu.setState({
       phase: match.phase,
       placedCount: match.playerBases.length,
+      nextBaseKind: match.getNextBaseKind(),
       playerRemaining: match.playerRemaining,
       aiRemaining: match.aiRemaining,
       turnTimer: match.turnTimer,
@@ -239,7 +241,9 @@ async function init(): Promise<void> {
       wind: match.wind,
     });
     if (match.phase === 'PLACEMENT') {
-      statusEl.textContent = `Place 5 bases on Mini-Map (${match.playerBases.length}/5) or press G`;
+      const nextKind = match.getNextBaseKind();
+      const label = nextKind ? `${BASE_SPECS[nextKind].label} (${BASE_SPECS[nextKind].width}×${BASE_SPECS[nextKind].depth})` : '';
+      statusEl.textContent = `Place ${label} (${match.playerBases.length}/5) or press G`;
     } else if (match.phase === 'PLAYER_TURN') {
       statusEl.textContent = `Your Turn (${Math.ceil(match.turnTimer)}s) • You ${match.playerRemaining}/5 • Enemy ${match.aiRemaining}/5`;
     } else if (match.phase === 'RESOLVING') {
@@ -365,6 +369,10 @@ async function init(): Promise<void> {
       soundFX.playClick();
       vrDebugPanel.toggle();
       return vrDebugPanel.visible;
+    },
+    onResetMap: () => {
+      soundFX.playClick();
+      miniMap.resetPose();
     },
     onNewMatch: () => {
       soundFX.playClick();
@@ -500,10 +508,10 @@ async function init(): Promise<void> {
         soundFX.playClick();
         applyPatches(
           placed.patches,
-          lastDesktopPlacementHover.worldX - 4,
-          lastDesktopPlacementHover.worldX + 4,
-          lastDesktopPlacementHover.worldZ - 4,
-          lastDesktopPlacementHover.worldZ + 4,
+          lastDesktopPlacementHover.worldX - 6,
+          lastDesktopPlacementHover.worldX + 6,
+          lastDesktopPlacementHover.worldZ - 6,
+          lastDesktopPlacementHover.worldZ + 6,
         );
         syncUiAndMap();
       }
@@ -564,6 +572,12 @@ async function init(): Promise<void> {
       binoculars.toggleZoom();
     } else if (ev.code === 'KeyR' && match.canPlayerPlace()) {
       placementRotation = ((placementRotation + 1) % 4) as 0 | 1 | 2 | 3;
+    } else if (ev.code === 'KeyM') {
+      miniMap.resetPose();
+    } else if (ev.code === 'BracketRight') {
+      miniMap.adjustScale(1.15);
+    } else if (ev.code === 'BracketLeft') {
+      miniMap.adjustScale(0.87);
     } else if (ev.code === 'KeyN') {
       startNewMatch();
     }
@@ -644,15 +658,26 @@ async function init(): Promise<void> {
       }
     }
 
-    // VR Menu + Placement raycasting
+    // VR Grip Grab/Move/Scale + Menu + Placement raycasting
     let menuOrMapPointed = vrMenu.isPointed;
+    const isGrabbingMap = playerRig.isInVr
+      ? miniMap.updateGrab(
+          playerRig.group,
+          playerRig.getLeftController(),
+          playerRig.getRightController(),
+          playerRig.isGripPressed('left'),
+          playerRig.isGripPressed('right'),
+        )
+      : false;
+    const nextKind = match.getNextBaseKind() ?? 'cottage';
+
     if (playerRig.isInVr) {
       vrMenu.updatePointer(
         playerRig.getRightController(),
         playerRig.isTriggerJustPressed('right'),
       );
       const rc = playerRig.getRightController();
-      if (match.canPlayerPlace() && rc && !vrMenu.isPointed) {
+      if (match.canPlayerPlace() && rc && !vrMenu.isPointed && !isGrabbingMap) {
         rc.getWorldPosition(tmpRayOrigin);
         rc.getWorldQuaternion(tmpCtrlQuat);
         tmpRayDir.set(0, 0, -1).applyQuaternion(tmpCtrlQuat).normalize();
@@ -663,6 +688,8 @@ async function init(): Promise<void> {
           generated,
           match.playerBases,
           true,
+          nextKind,
+          placementRotation,
         );
         if (hover.hit) menuOrMapPointed = true;
         if (hover.hit && hover.valid && playerRig.isTriggerJustPressed('right')) {
@@ -672,10 +699,10 @@ async function init(): Promise<void> {
             playerRig.pulseHaptics('right', 0.4, 40);
             applyPatches(
               placed.patches,
-              hover.worldX - 4,
-              hover.worldX + 4,
-              hover.worldZ - 4,
-              hover.worldZ + 4,
+              hover.worldX - 6,
+              hover.worldX + 6,
+              hover.worldZ - 6,
+              hover.worldZ + 6,
             );
             syncUiAndMap();
           }
@@ -700,6 +727,8 @@ async function init(): Promise<void> {
         generated,
         match.playerBases,
         true,
+        nextKind,
+        placementRotation,
       );
     } else {
       lastDesktopPlacementHover.hit = false;
@@ -714,7 +743,7 @@ async function init(): Promise<void> {
     }
 
     bowSystem.setEnabled(
-      match.canPlayerShoot() && !binoculars.isActive && !menuOrMapPointed,
+      match.canPlayerShoot() && !binoculars.isActive && !menuOrMapPointed && !isGrabbingMap,
     );
     bowSystem.update(dt);
     projectiles.update(dt);

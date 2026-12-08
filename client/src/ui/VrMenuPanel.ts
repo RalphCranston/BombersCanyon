@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { MatchPhase, Side, Vec3 } from '@bombers/shared';
+import { BASE_SPECS, type BaseKind, type MatchPhase, type Side, type Vec3 } from '@bombers/shared';
 
 interface MenuButtonRect {
   id: string;
@@ -18,12 +18,14 @@ export interface VrMenuCallbacks {
   onToggleBinoculars: () => boolean;
   onTogglePracticeArc: () => boolean;
   onToggleFps: () => boolean;
+  onResetMap: () => void;
   onNewMatch: () => void;
 }
 
 export interface VrMenuState {
   phase: MatchPhase;
   placedCount: number;
+  nextBaseKind: BaseKind | null;
   playerRemaining: number;
   aiRemaining: number;
   turnTimer: number;
@@ -53,6 +55,7 @@ export class VrMenuPanel {
   private state: VrMenuState = {
     phase: 'PLACEMENT',
     placedCount: 0,
+    nextBaseKind: 'fortress',
     playerRemaining: 0,
     aiRemaining: 5,
     turnTimer: 60,
@@ -221,9 +224,9 @@ export class VrMenuPanel {
       {
         id: 'fps',
         label: `FPS: ${this.state.fpsOn ? 'ON' : 'OFF'}`,
-        x: 380,
+        x: 340,
         y: 388,
-        w: 118,
+        w: 112,
         h: 58,
         active: this.state.fpsOn,
         onClick: () => {
@@ -232,26 +235,26 @@ export class VrMenuPanel {
         },
       },
       {
+        id: 'reset-map',
+        label: 'Reset Map',
+        x: 462,
+        y: 388,
+        w: 126,
+        h: 58,
+        onClick: () => {
+          this.callbacks.onResetMap();
+        },
+      },
+      {
         id: 'rematch',
         label: 'New Match',
-        x: 508,
+        x: 598,
         y: 388,
-        w: 120,
+        w: 130,
         h: 58,
         onClick: () => {
           this.callbacks.onNewMatch();
           this.dirty = true;
-        },
-      },
-      {
-        id: 'hide',
-        label: 'Hide',
-        x: 638,
-        y: 388,
-        w: 90,
-        h: 58,
-        onClick: () => {
-          this.setVisible(false);
         },
       },
     ];
@@ -356,18 +359,27 @@ export class VrMenuPanel {
     // Score & instructions
     ctx.fillStyle = '#e2e8f0';
     ctx.font = '20px system-ui, sans-serif';
-    ctx.fillText(
-      `Your Bases: ${state.playerRemaining}/5   •   Enemy Remaining: ${state.aiRemaining}/5`,
-      40,
-      90,
-    );
+    if (state.phase === 'PLACEMENT' && state.nextBaseKind) {
+      const spec = BASE_SPECS[state.nextBaseKind];
+      ctx.fillText(
+        `Next Base: ${spec.label.toUpperCase()} (${spec.width}×${spec.depth}, ${spec.maxHp} HP)   •   Enemy: 5`,
+        40,
+        90,
+      );
+    } else {
+      ctx.fillText(
+        `Your Bases: ${state.playerRemaining}/5   •   Enemy Remaining: ${state.aiRemaining}/5`,
+        40,
+        90,
+      );
+    }
 
     ctx.fillStyle = '#cbd5e1';
     ctx.font = '18px system-ui, sans-serif';
     ctx.fillText(
       state.phase === 'PLACEMENT'
-        ? 'Point at right mini-map + trigger to place 5 bases (A rotates, or Auto-Place)'
-        : 'Left hand: bow • Right trigger near string: shoot • B: Binoculars • Y: Menu',
+        ? 'Grip: grab/move/scale map • Trigger on map: place (A rotates) or Auto-Place'
+        : 'Left hand: bow • Right trigger: shoot • Grip: move/scale map • B: Bino • Y: Menu',
       40,
       122,
     );

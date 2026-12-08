@@ -35,13 +35,14 @@ export function placeSideBases(
     let best: { x: number; y: number; z: number; score: number } | null = null;
 
     // Sample candidate positions, preferring concealed spots
-    for (let attempt = 0; attempt < 90; attempt++) {
+    for (let attempt = 0; attempt < 110; attempt++) {
       const x = 10 + Math.floor(rng() * (WORLD_X - 20));
       const zMin = side === 0 ? 8 : Math.floor(WORLD_Z * 0.55);
       const zMax = side === 0 ? Math.floor(WORLD_Z * 0.45) : WORLD_Z - 9;
       const z = zMin + Math.floor(rng() * Math.max(1, zMax - zMin));
+      const rot = Math.floor(rng() * 4) as 0 | 1 | 2 | 3;
 
-      const check = validateBasePlacement(world, generated, side, x, z, placed);
+      const check = validateBasePlacement(world, generated, side, x, z, placed, kind, rot);
       if (!check.valid) continue;
 
       let concealment = 0;
@@ -64,7 +65,7 @@ export function placeSideBases(
     if (!best) {
       for (let z = side === 0 ? 10 : WORLD_Z - 12; side === 0 ? z < 80 : z > 110; z += side === 0 ? 4 : -4) {
         for (let x = 12; x < WORLD_X - 12; x += 6) {
-          const check = validateBasePlacement(world, generated, side, x, z, placed);
+          const check = validateBasePlacement(world, generated, side, x, z, placed, kind, 0);
           if (check.valid) {
             best = { x, y: check.y, z, score: 0 };
             break;
