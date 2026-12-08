@@ -1,7 +1,7 @@
 import { BLOCK_LIST, BlockId } from './blocks.js';
 import { WATER_LEVEL, WORLD_X, WORLD_Y, WORLD_Z } from './constants.js';
 import type { Vec3 } from './ballistics.js';
-import type { VoxelPatch } from './explosion.js';
+import { BLAST_RADIUS, type VoxelPatch } from './explosion.js';
 import type { Side } from './platforms.js';
 import type { GeneratedWorld } from './terrain.js';
 import { VoxelWorld } from './world.js';
@@ -414,9 +414,10 @@ export function evaluateBaseDamage(
   world: VoxelWorld,
   bases: PlacedBase[],
   center: Vec3,
-  radius = 4.5,
+  radius = BLAST_RADIUS,
 ): BaseDamageEvent[] {
   const events: BaseDamageEvent[] = [];
+  const splashRadius = radius + 3.0;
 
   for (const base of bases) {
     if (base.destroyed) continue;
@@ -425,10 +426,10 @@ export function evaluateBaseDamage(
       base.y + 2 - center.y,
       base.z + 0.5 - center.z,
     );
-    if (baseDist > radius + 9.5) continue;
+    if (baseDist > splashRadius + 6.5) continue;
 
     const voxels = getBaseWorldVoxels(base);
-    const splashDmg = baseDist < 7.5 ? Math.round(15 * (1 - baseDist / 7.5)) : 0;
+    const splashDmg = baseDist < splashRadius ? Math.round(18 * (1 - baseDist / splashRadius)) : 0;
 
     if (!base.revealed) {
       let destroyedCount = 0;
@@ -509,7 +510,7 @@ export function settleBasesAfterCrater(
   world: VoxelWorld,
   bases: PlacedBase[],
   center: Vec3,
-  radius = 4.5,
+  radius = BLAST_RADIUS,
 ): SlippedBaseEvent[] {
   const slipped: SlippedBaseEvent[] = [];
 

@@ -3,6 +3,8 @@ import { WORLD_X, WORLD_Y, WORLD_Z } from './constants.js';
 import type { Vec3 } from './ballistics.js';
 import { VoxelWorld } from './world.js';
 
+export const BLAST_RADIUS = 7.0;
+
 export interface VoxelPatch {
   x: number;
   y: number;
@@ -33,7 +35,7 @@ function hash3i(x: number, y: number, z: number, seed: number): number {
 export function carveCrater(
   world: VoxelWorld,
   center: Vec3,
-  radius = 4.5,
+  radius = BLAST_RADIUS,
   seed = 0,
 ): CraterResult {
   const minX = Math.max(0, Math.floor(center.x - radius - 2));
@@ -50,7 +52,7 @@ export function carveCrater(
     for (let z = minZ; z <= maxZ; z++) {
       for (let x = minX; x <= maxX; x++) {
         const dist = Math.hypot(x + 0.5 - center.x, y + 0.5 - center.y, z + 0.5 - center.z);
-        const noisyDist = dist + (hash3i(x, y, z, seed) - 0.5) * 1.4;
+        const noisyDist = dist + (hash3i(x, y, z, seed) - 0.5) * 1.6;
         const block = world.get(x, y, z);
 
         if (noisyDist < radius) {
@@ -70,6 +72,47 @@ export function carveCrater(
           ) {
             world.set(x, y, z, BlockId.CHARRED, true);
             patches.push({ x, y, z, b: BlockId.CHARRED });
+          }
+        }
+      }
+    }
+  }
+
+  // Severed tree cleanup: any log column left floating above AIR collapses along with its canopy
+  const treeMinX = Math.max(0, minX - 1);
+  const treeMaxX = Math.min(WORLD_X - 1, maxX + 1);
+  const treeMinZ = Math.max(0, minZ - 1);
+  const treeMaxZ = Math.min(WORLD_Z - 1, maxZ + 1);
+  for (let z = treeMinZ; z <= treeMaxZ; z++) {
+    for (let x = treeMinX; x <= treeMaxX; x++) {
+      let lowestFloatingLogY = -1;
+      for (let y = Math.max(2, minY); y < WORLD_Y; y++) {
+        const b = world.get(x, y, z);
+        if (b === BlockId.LOG_OAK || b === BlockId.LOG_SPRUCE) {
+          const below = world.get(x, y - 1, z);
+          if (below === BlockId.AIR || below === BlockId.WATER) {
+            lowestFloatingLogY = y;
+            break;
+          }
+        }
+      }
+      if (lowestFloatingLogY >= 0) {
+        const yFrom = Math.max(1, lowestFloatingLogY - 1);
+        for (let cz = Math.max(0, z - 2); cz <= Math.min(WORLD_Z - 1, z + 2); cz++) {
+          for (let cx = Math.max(0, x - 2); cx <= Math.min(WORLD_X - 1, x + 2); cx++) {
+            for (let cy = yFrom; cy < WORLD_Y; cy++) {
+              const tb = world.get(cx, cy, cz);
+              if (
+                tb === BlockId.LOG_OAK ||
+                tb === BlockId.LOG_SPRUCE ||
+                tb === BlockId.LEAVES_OAK ||
+                tb === BlockId.LEAVES_SPRUCE
+              ) {
+                world.set(cx, cy, cz, BlockId.AIR, true);
+                removed.push({ x: cx, y: cy, z: cz, block: tb });
+                patches.push({ x: cx, y: cy, z: cz, b: BlockId.AIR });
+              }
+            }
           }
         }
       }

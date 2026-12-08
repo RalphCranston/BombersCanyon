@@ -13,7 +13,7 @@ import {
   type PlacementCheck,
   type SlippedBaseEvent,
 } from './bases.js';
-import type { VoxelPatch } from './explosion.js';
+import { BLAST_RADIUS, type VoxelPatch } from './explosion.js';
 import type { Side } from './platforms.js';
 import { createSeededNoise } from './rng.js';
 import type { GeneratedWorld } from './terrain.js';
@@ -205,11 +205,11 @@ export class MatchState {
     const revealedPatches: VoxelPatch[] = [];
 
     if (hitType === 'terrain') {
-      damageEvents = evaluateBaseDamage(this.world, this.allBases, impact, 4.5);
+      damageEvents = evaluateBaseDamage(this.world, this.allBases, impact, BLAST_RADIUS);
       for (const ev of damageEvents) {
         revealedPatches.push(...ev.revealedPatches);
       }
-      slippedEvents = settleBasesAfterCrater(this.world, this.allBases, impact, 4.5);
+      slippedEvents = settleBasesAfterCrater(this.world, this.allBases, impact, BLAST_RADIUS);
       for (const sev of slippedEvents) {
         revealedPatches.push(...sev.patches);
       }

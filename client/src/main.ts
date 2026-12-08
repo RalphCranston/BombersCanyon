@@ -459,10 +459,10 @@ async function init(): Promise<void> {
       }
       miniMap.rebuildRegion(
         generated.world,
-        ev.impact.x - 8,
-        ev.impact.x + 8,
-        ev.impact.z - 8,
-        ev.impact.z + 8,
+        ev.impact.x - 11,
+        ev.impact.x + 11,
+        ev.impact.z - 11,
+        ev.impact.z + 11,
       );
       syncUiAndMap();
     },

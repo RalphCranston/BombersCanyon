@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import {
   BALLISTICS_DT,
+  BLAST_RADIUS,
   MAX_FLIGHT_SECONDS,
   carveCrater,
   stepArrow,
@@ -188,7 +189,7 @@ export class ProjectileManager {
         const dist = Math.hypot(impact.x - pPos.x, impact.y - pPos.y, impact.z - pPos.z);
 
         if (hitType === 'terrain') {
-          const crater = carveCrater(this.world, impact, 4.5, arrow.seed);
+          const crater = carveCrater(this.world, impact, BLAST_RADIUS, arrow.seed);
           this.chunkManager.patchWorkers(crater.patches);
           this.chunkManager.enqueueDirty();
           this.explosionFX.spawnExplosion(impact, crater.removed);

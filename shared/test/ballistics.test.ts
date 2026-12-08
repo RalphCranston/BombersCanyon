@@ -101,4 +101,26 @@ describe('ballistics and craters', () => {
     expect(keys.has('0,1')).toBe(true);
     expect(keys.has('1,0')).toBe(true);
   });
+
+  it('destroys severed trees without leaving floating canopies', () => {
+    const world = makeFlatWorld(10);
+    // Build a tall oak tree at (50, 11..16, 50) with leaves up to y=17
+    for (let y = 11; y <= 16; y++) {
+      world.set(50, y, 50, BlockId.LOG_OAK, false);
+    }
+    for (let dx = -1; dx <= 1; dx++) {
+      for (let dz = -1; dz <= 1; dz++) {
+        world.set(50 + dx, 17, 50 + dz, BlockId.LEAVES_OAK, false);
+      }
+    }
+    world.consumeDirtyChunks();
+
+    // Blast crater at base of trunk (y=9.5, below top canopy)
+    carveCrater(world, { x: 50.5, y: 9.5, z: 50.5 }, 4.0, 1);
+
+    // Upper trunk & canopy should be completely cleared
+    expect(world.get(50, 16, 50)).toBe(BlockId.AIR);
+    expect(world.get(50, 17, 50)).toBe(BlockId.AIR);
+    expect(world.get(51, 17, 51)).toBe(BlockId.AIR);
+  });
 });

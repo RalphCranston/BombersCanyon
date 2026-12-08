@@ -141,10 +141,10 @@ export class ExplosionFX {
     this.group.add(flash);
     this.flashes.push({ mesh: flash, age: 0, maxAge: 0.35 });
 
-    // Sample up to 40 removed voxels as flying debris cubes
-    const step = Math.max(1, Math.floor(removed.length / 40));
+    // Sample up to 60 removed voxels as flying debris cubes
+    const step = Math.max(1, Math.floor(removed.length / 60));
     let spawned = 0;
-    for (let i = 0; i < removed.length && spawned < 40; i += step) {
+    for (let i = 0; i < removed.length && spawned < 60; i += step) {
       const rv = removed[i];
       const slotIdx = this.debrisCursor;
       this.debrisCursor = (this.debrisCursor + 1) % MAX_DEBRIS;
@@ -179,25 +179,25 @@ export class ExplosionFX {
     }
 
     // Spawn rising smoke column puffs
-    for (let i = 0; i < 24; i++) {
+    for (let i = 0; i < 32; i++) {
       const slotIdx = this.smokeCursor;
       this.smokeCursor = (this.smokeCursor + 1) % MAX_SMOKE;
       const item = this.smokePool[slotIdx];
       item.active = true;
       item.pos.set(
-        impact.x + (Math.random() - 0.5) * 3.5,
-        impact.y + Math.random() * 1.5,
-        impact.z + (Math.random() - 0.5) * 3.5,
+        impact.x + (Math.random() - 0.5) * 5.2,
+        impact.y + Math.random() * 2.0,
+        impact.z + (Math.random() - 0.5) * 5.2,
       );
       item.vel.set(
-        (Math.random() - 0.5) * 1.4,
-        3.2 + Math.random() * 3.8,
-        (Math.random() - 0.5) * 1.4,
+        (Math.random() - 0.5) * 1.8,
+        3.6 + Math.random() * 4.4,
+        (Math.random() - 0.5) * 1.8,
       );
-      item.scale = 0.8 + Math.random() * 0.8;
-      item.maxScale = 2.6 + Math.random() * 2.2;
+      item.scale = 1.1 + Math.random() * 0.9;
+      item.maxScale = 3.4 + Math.random() * 2.6;
       item.age = 0;
-      item.maxAge = 2.6 + Math.random() * 1.3;
+      item.maxAge = 3.0 + Math.random() * 1.4;
 
       const shade = i < 6 ? 0x553b2c : 0x3b3d42;
       this.smokeMesh.setColorAt(slotIdx, this.tmpColor.setHex(shade));
@@ -353,7 +353,7 @@ export class ExplosionFX {
         (f.mesh.material as THREE.Material).dispose();
         this.flashes.splice(i, 1);
       } else {
-        const s = 1.2 + t * 5.2;
+        const s = 1.5 + t * 8.2;
         f.mesh.scale.setScalar(s);
         (f.mesh.material as THREE.MeshBasicMaterial).opacity = (1 - t) * 0.9;
       }

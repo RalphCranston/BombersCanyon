@@ -1,10 +1,10 @@
 import * as THREE from 'three';
 import {
+  BASE_KINDS,
   BASE_SPECS,
   BLOCK_LIST,
   BlockId,
   WORLD_X,
-  WORLD_Y,
   WORLD_Z,
   validateBasePlacement,
   type BaseKind,
@@ -27,8 +27,9 @@ const VOXEL_SIZE = MAP_W / MINI_X; // 0.00875m miniature cubes
 const MAX_PEGS = 128;
 const MAX_BASE_MARKERS = 12;
 
-const DEFAULT_POS = new THREE.Vector3(1.02, 0.92, -0.96);
-const DEFAULT_ROT_Y = -0.52;
+// Closer to the player's right side for easy reach & reading
+const DEFAULT_POS = new THREE.Vector3(0.74, 0.88, -0.58);
+const DEFAULT_ROT_Y = -0.38;
 
 const MINI_COLORS: Partial<Record<BlockId, [number, number, number]>> = {
   [BlockId.BEDROCK]: [0.22, 0.22, 0.22],
@@ -153,21 +154,31 @@ export class MiniMapTable {
   readonly group = new THREE.Group();
   readonly hitPlane: THREE.Mesh;
 
+  // Rotated 180 deg so North (player side) is nearest and West/East match real-world left/right
+  private readonly mapContent = new THREE.Group();
   private readonly miniGrid = new Uint8Array(MINI_X * MINI_Y * MINI_Z);
   private readonly quadMeshes: THREE.Mesh[] = [];
   private readonly quadMat = new THREE.MeshBasicMaterial({ vertexColors: true });
 
-  private readonly baseMarkers: THREE.InstancedMesh;
+  private readonly basePillars: THREE.InstancedMesh;
+  private readonly baseTops: THREE.InstancedMesh;
+  private readonly basePads: THREE.InstancedMesh;
   private readonly shotPegs: THREE.InstancedMesh;
   private readonly platformBeacon: THREE.Mesh;
   private readonly ghostGroup = new THREE.Group();
   private readonly ghostBox: THREE.Mesh;
   private readonly ghostBeam: THREE.Mesh;
+
+  // Attached Base Health Display Board on back rim of map
+  private readonly boardCanvas: HTMLCanvasElement;
+  private readonly boardCtx: CanvasRenderingContext2D;
+  private readonly boardTex: THREE.CanvasTexture;
+  private lastBoardSig = '';
+
   private readonly raycaster = new THREE.Raycaster();
   private readonly dummy = new THREE.Object3D();
   private readonly tmpColor = new THREE.Color();
 
-  // Grab / move / scale state (in rig-local coordinates)
   private grabMode: GrabMode = 'none';
   private readonly grabStartPos = new THREE.Vector3();
   private grabStartRotY = DEFAULT_ROT_Y;
@@ -196,6 +207,10 @@ export class MiniMapTable {
     baseMesh.position.y = -0.02;
     this.group.add(baseMesh);
 
+    // Orient mapContent to match viewer looking South from North side
+    this.mapContent.rotation.y = Math.PI;
+    this.group.add(this.mapContent);
+
     // Invisible raycast plane above miniature voxels
     this.hitPlane = new THREE.Mesh(
       new THREE.PlaneGeometry(MAP_W, MAP_D),
@@ -203,43 +218,59 @@ export class MiniMapTable {
     );
     this.hitPlane.rotation.x = -Math.PI * 0.5;
     this.hitPlane.position.y = 0.16;
-    this.group.add(this.hitPlane);
+    this.mapContent.add(this.hitPlane);
 
     // 4 miniature voxel quadrant meshes (2 x 2)
     for (let qz = 0; qz < 2; qz++) {
       for (let qx = 0; qx < 2; qx++) {
         const mesh = new THREE.Mesh(new THREE.BufferGeometry(), this.quadMat);
         mesh.position.set(-MAP_W * 0.5, 0, -MAP_D * 0.5);
-        this.group.add(mesh);
+        this.mapContent.add(mesh);
         this.quadMeshes.push(mesh);
       }
     }
 
-    // Base markers (floating colored indicators above each known base)
-    this.baseMarkers = new THREE.InstancedMesh(
-      new THREE.BoxGeometry(0.022, 0.018, 0.022),
+    // High-visibility base beacons: ground footprint pad + tall stem + glowing diamond top
+    this.basePads = new THREE.InstancedMesh(
+      new THREE.BoxGeometry(0.011, 0.008, 0.011),
+      new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.72 }),
+      MAX_BASE_MARKERS,
+    );
+    this.basePads.count = 0;
+    this.mapContent.add(this.basePads);
+
+    this.basePillars = new THREE.InstancedMesh(
+      new THREE.CylinderGeometry(0.006, 0.008, 0.095, 6),
       new THREE.MeshBasicMaterial({ color: 0xffffff }),
       MAX_BASE_MARKERS,
     );
-    this.baseMarkers.count = 0;
-    this.group.add(this.baseMarkers);
+    this.basePillars.count = 0;
+    this.mapContent.add(this.basePillars);
+
+    this.baseTops = new THREE.InstancedMesh(
+      new THREE.OctahedronGeometry(0.021, 0),
+      new THREE.MeshBasicMaterial({ color: 0xffffff }),
+      MAX_BASE_MARKERS,
+    );
+    this.baseTops.count = 0;
+    this.mapContent.add(this.baseTops);
 
     // Shot impact pegs
     this.shotPegs = new THREE.InstancedMesh(
-      new THREE.CylinderGeometry(0.005, 0.005, 0.032, 6),
+      new THREE.CylinderGeometry(0.005, 0.005, 0.036, 6),
       new THREE.MeshBasicMaterial({ color: 0xffffff }),
       MAX_PEGS,
     );
     this.shotPegs.count = 0;
-    this.group.add(this.shotPegs);
+    this.mapContent.add(this.shotPegs);
 
     // Active platform gold beacon
     this.platformBeacon = new THREE.Mesh(
-      new THREE.ConeGeometry(0.014, 0.036, 6),
+      new THREE.ConeGeometry(0.016, 0.044, 6),
       new THREE.MeshBasicMaterial({ color: 0xfbbf24 }),
     );
     this.platformBeacon.rotation.x = Math.PI;
-    this.group.add(this.platformBeacon);
+    this.mapContent.add(this.platformBeacon);
 
     // Sized placement ghost box + guide beam
     this.ghostBox = new THREE.Mesh(
@@ -247,17 +278,33 @@ export class MiniMapTable {
       new THREE.MeshBasicMaterial({
         color: 0x22c55e,
         transparent: true,
-        opacity: 0.72,
+        opacity: 0.78,
       }),
     );
     this.ghostBeam = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.003, 0.003, 0.12, 6),
-      new THREE.MeshBasicMaterial({ color: 0x22c55e, transparent: true, opacity: 0.6 }),
+      new THREE.CylinderGeometry(0.0035, 0.0035, 0.14, 6),
+      new THREE.MeshBasicMaterial({ color: 0x22c55e, transparent: true, opacity: 0.7 }),
     );
-    this.ghostBeam.position.y = 0.06;
+    this.ghostBeam.position.y = 0.07;
     this.ghostGroup.add(this.ghostBox, this.ghostBeam);
     this.ghostGroup.visible = false;
-    this.group.add(this.ghostGroup);
+    this.mapContent.add(this.ghostGroup);
+
+    // Attached Base Health Display Board on back rim of map table
+    this.boardCanvas = document.createElement('canvas');
+    this.boardCanvas.width = 768;
+    this.boardCanvas.height = 224;
+    this.boardCtx = this.boardCanvas.getContext('2d')!;
+    this.boardTex = new THREE.CanvasTexture(this.boardCanvas);
+    this.boardTex.colorSpace = THREE.SRGBColorSpace;
+
+    const boardMesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(MAP_W, 0.32),
+      new THREE.MeshBasicMaterial({ map: this.boardTex, transparent: true }),
+    );
+    boardMesh.position.set(0, 0.42, -MAP_D * 0.5 - 0.02);
+    boardMesh.rotation.x = -0.18;
+    this.group.add(boardMesh);
   }
 
   get isGrabbing(): boolean {
@@ -379,7 +426,6 @@ export class MiniMapTable {
           const baseRgb = MINI_COLORS[b] ?? [0.5, 0.5, 0.5];
 
           if (b === BlockId.WATER) {
-            // Top face of water only
             if (this.getMini(mx, my + 1, mz) === BlockId.AIR) {
               const f = FACES[0];
               const base = vCount;
@@ -432,7 +478,11 @@ export class MiniMapTable {
     const geom = new THREE.BufferGeometry();
     geom.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
     geom.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-    geom.setIndex(vCount > 65535 ? new THREE.Uint32BufferAttribute(idx, 1) : new THREE.Uint16BufferAttribute(idx, 1));
+    geom.setIndex(
+      vCount > 65535
+        ? new THREE.Uint32BufferAttribute(idx, 1)
+        : new THREE.Uint16BufferAttribute(idx, 1),
+    );
     geom.computeBoundingSphere();
 
     const mesh = this.quadMeshes[qz * 2 + qx];
@@ -464,14 +514,14 @@ export class MiniMapTable {
       rigGroup.worldToLocal(this.tmpRight);
     }
 
-    // Require hand to start near map when initiating a grab so accidental grips elsewhere don't yank it
     if (this.grabMode === 'none') {
-      const checkDist = haveLeft && haveRight
-        ? Math.min(
-            this.tmpLeft.distanceTo(this.group.position),
-            this.tmpRight.distanceTo(this.group.position),
-          )
-        : (haveLeft ? this.tmpLeft : this.tmpRight).distanceTo(this.group.position);
+      const checkDist =
+        haveLeft && haveRight
+          ? Math.min(
+              this.tmpLeft.distanceTo(this.group.position),
+              this.tmpRight.distanceTo(this.group.position),
+            )
+          : (haveLeft ? this.tmpLeft : this.tmpRight).distanceTo(this.group.position);
       const maxGrabDist = 1.15 * this.group.scale.x + 0.35;
       if (checkDist > maxGrabDist) {
         return false;
@@ -509,7 +559,10 @@ export class MiniMapTable {
       this.group.position.copy(this.grabStartPos).add(this.tmpMid).sub(this.grabStartMid);
 
       const curDist = Math.max(0.08, this.tmpLeft.distanceTo(this.tmpRight));
-      const nextScale = Math.max(0.55, Math.min(2.4, this.grabStartScale * (curDist / this.grabStartDist)));
+      const nextScale = Math.max(
+        0.55,
+        Math.min(2.4, this.grabStartScale * (curDist / this.grabStartDist)),
+      );
       this.group.scale.setScalar(nextScale);
 
       const curAngle = Math.atan2(
@@ -537,7 +590,7 @@ export class MiniMapTable {
   ): void {
     const [bx, by, bz] = this.worldToMap(
       activePlatform.x + 0.5,
-      activePlatform.floorY + 10,
+      activePlatform.floorY + 11,
       activePlatform.z + 0.5,
     );
     this.platformBeacon.position.set(bx, by, bz);
@@ -547,25 +600,48 @@ export class MiniMapTable {
       if (b.side === 1 && !b.revealed) continue;
       if (mCount >= MAX_BASE_MARKERS) break;
       const spec = BASE_SPECS[b.kind];
-      const [mx, my, mz] = this.worldToMap(b.x + 0.5, b.y + spec.height + 2.5, b.z + 0.5);
-      this.dummy.position.set(mx, my, mz);
-      this.dummy.rotation.set(0, (b.rotation * Math.PI) / 2, 0);
-      this.dummy.scale.set(
-        (spec.width / 5) * (b.destroyed ? 0.6 : 1),
-        b.destroyed ? 0.5 : 1,
-        (spec.depth / 5) * (b.destroyed ? 0.6 : 1),
-      );
-      this.dummy.updateMatrix();
-      this.baseMarkers.setMatrixAt(mCount, this.dummy.matrix);
+      const [mx, my, mz] = this.worldToMap(b.x + 0.5, b.y, b.z + 0.5);
+      const colorHex = b.destroyed ? 0x64748b : b.side === 0 ? 0x22ff66 : 0xff3b30;
+      const sizeScale = 0.72 + (spec.width / 9) * 0.55;
 
-      const hex = b.destroyed ? 0x475569 : b.side === 0 ? 0x22c55e : 0xef4444;
-      this.baseMarkers.setColorAt(mCount, this.tmpColor.setHex(hex));
+      // Ground footprint highlight pad
+      this.dummy.position.set(mx, my + 0.005, mz);
+      this.dummy.rotation.set(0, (b.rotation * Math.PI) / 2, 0);
+      this.dummy.scale.set(spec.width * 0.48, 1, spec.depth * 0.48);
+      this.dummy.updateMatrix();
+      this.basePads.setMatrixAt(mCount, this.dummy.matrix);
+      this.basePads.setColorAt(mCount, this.tmpColor.setHex(colorHex));
+
+      // Tall holographic stem
+      const stemH = b.destroyed ? 0.35 : 1.0;
+      this.dummy.position.set(mx, my + 0.048 * stemH, mz);
+      this.dummy.rotation.set(0, 0, 0);
+      this.dummy.scale.set(1, stemH, 1);
+      this.dummy.updateMatrix();
+      this.basePillars.setMatrixAt(mCount, this.dummy.matrix);
+      this.basePillars.setColorAt(mCount, this.tmpColor.setHex(colorHex));
+
+      // Glowing octahedron crown
+      this.dummy.position.set(mx, my + 0.098 * stemH + 0.012, mz);
+      this.dummy.rotation.set(0, Math.PI * 0.25, 0);
+      this.dummy.scale.setScalar(b.destroyed ? 0.55 : sizeScale);
+      this.dummy.updateMatrix();
+      this.baseTops.setMatrixAt(mCount, this.dummy.matrix);
+      this.baseTops.setColorAt(mCount, this.tmpColor.setHex(colorHex));
+
       mCount++;
     }
-    this.baseMarkers.count = mCount;
-    this.baseMarkers.instanceMatrix.needsUpdate = true;
-    if (this.baseMarkers.instanceColor) this.baseMarkers.instanceColor.needsUpdate = true;
+    this.basePads.count = mCount;
+    this.basePillars.count = mCount;
+    this.baseTops.count = mCount;
+    this.basePads.instanceMatrix.needsUpdate = true;
+    this.basePillars.instanceMatrix.needsUpdate = true;
+    this.baseTops.instanceMatrix.needsUpdate = true;
+    if (this.basePads.instanceColor) this.basePads.instanceColor.needsUpdate = true;
+    if (this.basePillars.instanceColor) this.basePillars.instanceColor.needsUpdate = true;
+    if (this.baseTops.instanceColor) this.baseTops.instanceColor.needsUpdate = true;
 
+    // Shot pegs
     const startIdx = Math.max(0, shots.length - MAX_PEGS);
     let pCount = 0;
     for (let i = startIdx; i < shots.length; i++) {
@@ -578,7 +654,7 @@ export class MiniMapTable {
       this.shotPegs.setMatrixAt(pCount, this.dummy.matrix);
 
       const pegHex = s.hitBase
-        ? 0xef4444
+        ? 0xff3b30
         : s.hitType === 'water' || s.hitType === 'oob'
           ? 0x38bdf8
           : 0xf8fafc;
@@ -588,6 +664,113 @@ export class MiniMapTable {
     this.shotPegs.count = pCount;
     this.shotPegs.instanceMatrix.needsUpdate = true;
     if (this.shotPegs.instanceColor) this.shotPegs.instanceColor.needsUpdate = true;
+
+    this.updateStatusBoard(bases);
+  }
+
+  private updateStatusBoard(bases: readonly PlacedBase[]): void {
+    const playerBases = bases.filter((b) => b.side === 0);
+    const enemyBases = bases.filter((b) => b.side === 1);
+    const sig = bases
+      .map((b) => `${b.id}:${b.hp}:${b.revealed ? 1 : 0}:${b.destroyed ? 1 : 0}`)
+      .join('|');
+    if (sig === this.lastBoardSig) return;
+    this.lastBoardSig = sig;
+
+    const { boardCtx: ctx, boardCanvas: c } = this;
+    ctx.clearRect(0, 0, c.width, c.height);
+
+    ctx.fillStyle = 'rgba(12, 18, 28, 0.92)';
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.5)';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.roundRect(4, 4, c.width - 8, c.height - 8, 14);
+    ctx.fill();
+    ctx.stroke();
+
+    // Vertical divider
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.25)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(c.width * 0.5, 16);
+    ctx.lineTo(c.width * 0.5, c.height - 16);
+    ctx.stroke();
+
+    const pAlive = playerBases.filter((b) => !b.destroyed).length;
+    const eAlive = enemyBases.filter((b) => !b.destroyed).length;
+
+    ctx.font = 'bold 20px system-ui, sans-serif';
+    ctx.fillStyle = '#4ade80';
+    ctx.fillText(`YOUR BASES (${pAlive}/${BASE_KINDS.length})`, 22, 34);
+
+    ctx.fillStyle = '#f87171';
+    ctx.fillText(`ENEMY BASES (${eAlive}/${BASE_KINDS.length})`, c.width * 0.5 + 22, 34);
+
+    for (let i = 0; i < BASE_KINDS.length; i++) {
+      const y = 62 + i * 32;
+      const pBase = playerBases[i];
+      const eBase = enemyBases[i];
+
+      this.drawBoardRow(22, y, i, pBase, BASE_KINDS[i], true);
+      this.drawBoardRow(c.width * 0.5 + 22, y, i, eBase, BASE_KINDS[i], false);
+    }
+
+    this.boardTex.needsUpdate = true;
+  }
+
+  private drawBoardRow(
+    x: number,
+    y: number,
+    index: number,
+    base: PlacedBase | undefined,
+    fallbackKind: BaseKind,
+    isPlayer: boolean,
+  ): void {
+    const ctx = this.boardCtx;
+    const spec = BASE_SPECS[base?.kind ?? fallbackKind];
+
+    if (!base) {
+      ctx.fillStyle = '#64748b';
+      ctx.font = '16px system-ui, sans-serif';
+      ctx.fillText(`${spec.label} (${spec.width}×${spec.depth}) — Not placed`, x, y);
+      return;
+    }
+
+    if (!isPlayer && !base.revealed) {
+      ctx.fillStyle = '#94a3b8';
+      ctx.font = '16px system-ui, sans-serif';
+      ctx.fillText(`Base #${index + 1} — ??? (Hidden)`, x, y);
+      ctx.fillStyle = '#1e293b';
+      ctx.fillRect(x + 206, y - 13, 132, 14);
+      return;
+    }
+
+    ctx.fillStyle = base.destroyed ? '#64748b' : '#f8fafc';
+    ctx.font = 'bold 16px system-ui, sans-serif';
+    ctx.fillText(spec.label, x, y);
+
+    // HP bar
+    const barX = x + 115;
+    const barW = 135;
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(barX, y - 13, barW, 14);
+
+    const frac = Math.max(0, Math.min(1, base.hp / base.maxHp));
+    ctx.fillStyle = base.destroyed
+      ? '#475569'
+      : isPlayer
+        ? frac > 0.4
+          ? '#22c55e'
+          : '#f59e0b'
+        : frac > 0.4
+          ? '#ef4444'
+          : '#f59e0b';
+    ctx.fillRect(barX, y - 13, Math.round(barW * frac), 14);
+
+    ctx.fillStyle = base.destroyed ? '#94a3b8' : '#e2e8f0';
+    ctx.font = 'bold 14px monospace';
+    const hpText = base.destroyed ? 'DEAD' : `${base.hp}/${base.maxHp}`;
+    ctx.fillText(hpText, barX + barW + 8, y);
   }
 
   updatePlacementRay(
@@ -627,7 +810,7 @@ export class MiniMapTable {
       rotation,
     );
     const spec = BASE_SPECS[baseKind];
-    const unit = VOXEL_SIZE / 2; // 1 world meter in miniature map space
+    const unit = VOXEL_SIZE / 2;
     const gw = spec.width * unit;
     const gh = spec.height * unit;
     const gd = spec.depth * unit;
@@ -636,9 +819,9 @@ export class MiniMapTable {
     this.ghostGroup.position.set(gx, gy, gz);
     this.ghostGroup.rotation.y = (rotation * Math.PI) / 2;
     this.ghostBox.scale.set(gw, gh, gd);
-    this.ghostBeam.position.y = gh * 0.5 + 0.06;
+    this.ghostBeam.position.y = gh * 0.5 + 0.07;
 
-    const colHex = check.valid ? 0x22c55e : 0xef4444;
+    const colHex = check.valid ? 0x22ff66 : 0xff3b30;
     (this.ghostBox.material as THREE.MeshBasicMaterial).color.setHex(colHex);
     (this.ghostBeam.material as THREE.MeshBasicMaterial).color.setHex(colHex);
     this.ghostGroup.visible = true;
