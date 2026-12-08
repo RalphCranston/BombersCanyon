@@ -1,0 +1,38 @@
+{
+  "name": "bombers-canyon",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "shared",
+    "client",
+    "server"
+  ],
+  "scripts": {
+    "dev": "concurrently -n vite,server -c cyan,magenta \"npm --workspace=client run dev\" \"npm --workspace=server run dev\"",
+    "dev:http": "npm --workspace=client run dev:http",
+    "build": "npm --workspace=shared run build && npm --workspace=client run build && npm --workspace=server run build",
+    "start": "npm --workspace=server run start",
+    "test": "vitest run",
+    "typecheck": "tsc -b",
+    "assets": "node tools/gen-atlas.mjs && /Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup -P tools/blender/sky.py"
+  },
+  "dependencies": {
+    "alea": "^1.0.1",
+    "selfsigned": "^2.4.1",
+    "simplex-noise": "^4.0.3",
+    "three": "^0.172.0",
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.172.0",
+    "@types/ws": "^8.5.14",
+    "@vitejs/plugin-basic-ssl": "^1.2.0",
+    "concurrently": "^9.1.2",
+    "pngjs": "^7.0.0",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.3",
+    "vite": "^6.1.0",
+    "vitest": "^3.0.5"
+  }
+}
