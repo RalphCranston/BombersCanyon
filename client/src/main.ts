@@ -2,8 +2,9 @@ import * as THREE from 'three';
 import {
   BASE_SPECS,
   MatchState,
+  WORLD_X,
+  WORLD_Z,
   generateWorld,
-  stampBase,
   type VoxelPatch,
 } from '@bombers/shared';
 import { SoundFX } from './audio/SoundFX.js';
@@ -206,7 +207,14 @@ async function init(): Promise<void> {
   scene.add(explosionFX.group);
 
   const miniMap = new MiniMapTable();
-  miniMap.rebuildRegion(generated.world);
+  miniMap.rebuildRegion(
+    generated.world,
+    0,
+    WORLD_X - 1,
+    0,
+    WORLD_Z - 1,
+    match.getHiddenEnemyVoxelSet(),
+  );
 
   const baseHealthBars = new BaseHealthBars();
   scene.add(baseHealthBars.group);
@@ -263,7 +271,14 @@ async function init(): Promise<void> {
       chunkManager.patchWorkers(patches);
       chunkManager.enqueueDirty();
     }
-    miniMap.rebuildRegion(generated.world, minX, maxX, minZ, maxZ);
+    miniMap.rebuildRegion(
+      generated.world,
+      minX,
+      maxX,
+      minZ,
+      maxZ,
+      match.getHiddenEnemyVoxelSet(),
+    );
   };
 
   const handleAutoPlace = () => {
@@ -331,7 +346,14 @@ async function init(): Promise<void> {
     playerRig.snapToPlatform(spawnPlatform);
     windFlag.setPlatform(spawnPlatform);
     opponentAvatar.setPlatform(southPlatforms[1] ?? generated.platforms[0]);
-    miniMap.rebuildRegion(generated.world);
+    miniMap.rebuildRegion(
+      generated.world,
+      0,
+      WORLD_X - 1,
+      0,
+      WORLD_Z - 1,
+      match.getHiddenEnemyVoxelSet(),
+    );
     syncUiAndMap();
 
     try {
@@ -444,26 +466,28 @@ async function init(): Promise<void> {
         chunkManager.enqueueDirty();
       }
       if (res.winner !== null) {
-        // Reveal all unrevealed bases on game over
-        const endPatches: VoxelPatch[] = [];
+        // Reveal all unrevealed bases on the mini-map & HP board on game over
         for (const b of match.aiBases) {
-          if (!b.revealed) {
-            b.revealed = true;
-            endPatches.push(...stampBase(generated.world, b, true));
-          }
+          b.revealed = true;
         }
-        if (endPatches.length > 0) {
-          chunkManager.patchWorkers(endPatches);
-          chunkManager.enqueueDirty();
-        }
+        miniMap.rebuildRegion(
+          generated.world,
+          0,
+          WORLD_X - 1,
+          0,
+          WORLD_Z - 1,
+          match.getHiddenEnemyVoxelSet(),
+        );
+      } else {
+        miniMap.rebuildRegion(
+          generated.world,
+          ev.impact.x - 11,
+          ev.impact.x + 11,
+          ev.impact.z - 11,
+          ev.impact.z + 11,
+          match.getHiddenEnemyVoxelSet(),
+        );
       }
-      miniMap.rebuildRegion(
-        generated.world,
-        ev.impact.x - 11,
-        ev.impact.x + 11,
-        ev.impact.z - 11,
-        ev.impact.z + 11,
-      );
       syncUiAndMap();
     },
   });

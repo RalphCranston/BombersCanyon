@@ -58,17 +58,21 @@ export class ChunkManager {
   }
 
   enqueueDirty(): void {
-    const dirty = this.world.consumeDirtyChunks();
+    this.enqueueChunks(this.world.consumeDirtyChunks());
+  }
+
+  enqueueChunks(dirty: ReadonlyArray<{ cx: number; cz: number }>): void {
     if (dirty.length === 0) return;
 
+    const sorted = [...dirty];
     // Prioritize chunks near center first for nicer progressive load
-    dirty.sort((a, b) => {
+    sorted.sort((a, b) => {
       const da = Math.hypot(a.cx - CHUNKS_X * 0.5, a.cz - CHUNKS_Z * 0.5);
       const db = Math.hypot(b.cx - CHUNKS_X * 0.5, b.cz - CHUNKS_Z * 0.5);
       return da - db;
     });
 
-    for (const c of dirty) {
+    for (const c of sorted) {
       const key = VoxelWorld.chunkKey(c.cx, c.cz);
       if (!this.queuedSet.has(key)) {
         this.queuedSet.add(key);

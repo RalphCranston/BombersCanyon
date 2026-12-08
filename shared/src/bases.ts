@@ -25,11 +25,11 @@ export interface BaseSpec {
 }
 
 export const BASE_SPECS: Record<BaseKind, BaseSpec> = {
-  fortress: { label: 'Fortress', width: 9, depth: 7, height: 7, maxHp: 160 },
-  barn: { label: 'Barn', width: 7, depth: 5, height: 6, maxHp: 130 },
-  windmill: { label: 'Windmill', width: 5, depth: 5, height: 8, maxHp: 110 },
-  cottage: { label: 'Cottage', width: 5, depth: 5, height: 5, maxHp: 90 },
-  watchtower: { label: 'Watchtower', width: 3, depth: 3, height: 6, maxHp: 70 },
+  fortress: { label: 'Fortress', width: 6, depth: 5, height: 5, maxHp: 150 },
+  barn: { label: 'Barn', width: 5, depth: 4, height: 4, maxHp: 120 },
+  windmill: { label: 'Windmill', width: 4, depth: 4, height: 6, maxHp: 100 },
+  cottage: { label: 'Cottage', width: 4, depth: 4, height: 4, maxHp: 85 },
+  watchtower: { label: 'Watchtower', width: 3, depth: 3, height: 5, maxHp: 65 },
 };
 
 export interface BaseVoxel {
@@ -77,73 +77,65 @@ export interface SlippedBaseEvent {
 }
 
 function buildTemplates(): Record<BaseKind, BaseVoxel[]> {
-  // 1. Fortress (9x7x7) - Flagship Battleship target
+  // 1. Fortress (6x5x5) - blends with rock/stone strata
   const fortress: BaseVoxel[] = [];
   for (let dy = 0; dy < 4; dy++) {
-    for (let dz = -3; dz <= 3; dz++) {
-      for (let dx = -4; dx <= 4; dx++) {
-        const outer = Math.abs(dx) === 4 || Math.abs(dz) === 3;
-        const corner = Math.abs(dx) >= 3 && Math.abs(dz) >= 2;
-        if (!outer && dy > 0 && !(dy === 2 && Math.abs(dx) <= 2 && Math.abs(dz) <= 1)) continue;
-        if (dy < 2 && dz === 3 && Math.abs(dx) <= 1) continue; // gate
+    for (let dz = -2; dz <= 2; dz++) {
+      for (let dx = -3; dx <= 2; dx++) {
+        const outer = dx === -3 || dx === 2 || dz === -2 || dz === 2;
+        if (!outer && dy > 0) continue;
+        if (dy < 2 && dz === 2 && dx === 0) continue; // doorway
+        const corner = (dx === -3 || dx === 2) && (dz === -2 || dz === 2);
         fortress.push({
           dx,
           dy,
           dz,
-          block: corner ? BlockId.COBBLE : dy === 0 ? BlockId.STONE : BlockId.PLANK,
+          block: corner ? BlockId.COBBLE : dy === 0 ? BlockId.STONE : BlockId.ROCK_TAN,
         });
       }
     }
   }
-  for (const cx of [-4, 4]) {
-    for (const cz of [-3, 3]) {
-      for (let dy = 4; dy <= 6; dy++) {
-        fortress.push({ dx: cx, dy, dz: cz, block: dy === 6 ? BlockId.ROOF_TILE : BlockId.COBBLE });
-      }
+  for (const cx of [-3, 2]) {
+    for (const cz of [-2, 2]) {
+      fortress.push({ dx: cx, dy: 4, dz: cz, block: BlockId.COBBLE });
     }
   }
-  for (let dx = -3; dx <= 3; dx += 2) {
-    fortress.push({ dx, dy: 4, dz: -3, block: BlockId.COBBLE });
-    fortress.push({ dx, dy: 4, dz: 3, block: BlockId.COBBLE });
+  for (let dx = -2; dx <= 1; dx++) {
+    for (let dz = -1; dz <= 1; dz++) {
+      fortress.push({ dx, dy: 3, dz, block: BlockId.PLANK });
+    }
   }
 
-  // 2. Barn (7x5x6)
+  // 2. Barn (5x4x4) - weathered timber & muted roof
   const barn: BaseVoxel[] = [];
-  for (let dy = 0; dy < 4; dy++) {
-    for (let dz = -2; dz <= 2; dz++) {
-      for (let dx = -3; dx <= 3; dx++) {
-        const edge = Math.abs(dx) === 3 || Math.abs(dz) === 2;
+  for (let dy = 0; dy < 3; dy++) {
+    for (let dz = -2; dz <= 1; dz++) {
+      for (let dx = -2; dx <= 2; dx++) {
+        const edge = dx === -2 || dx === 2 || dz === -2 || dz === 1;
         if (!edge) continue;
-        if (dy < 2 && dz === 2 && dx === 0) continue;
+        if (dy < 2 && dz === 1 && dx === 0) continue;
+        const corner = (dx === -2 || dx === 2) && (dz === -2 || dz === 1);
         barn.push({
           dx,
           dy,
           dz,
-          block:
-            dy === 0
-              ? BlockId.COBBLE
-              : Math.abs(dx) === 3 && Math.abs(dz) === 2
-                ? BlockId.LOG_OAK
-                : BlockId.ROOF_TILE,
+          block: dy === 0 ? BlockId.COBBLE : corner ? BlockId.LOG_OAK : BlockId.PLANK,
         });
       }
     }
   }
-  for (let dz = -2; dz <= 2; dz++) {
-    for (let dx = -3; dx <= 3; dx++) {
-      barn.push({ dx, dy: 4, dz, block: BlockId.PLANK });
-    }
-    for (let dx = -1; dx <= 1; dx++) {
-      barn.push({ dx, dy: 5, dz, block: BlockId.PLANK });
+  for (let dz = -2; dz <= 1; dz++) {
+    for (let dx = -2; dx <= 2; dx++) {
+      barn.push({ dx, dy: 3, dz, block: Math.abs(dx) <= 1 ? BlockId.ROOF_TILE : BlockId.LOG_SPRUCE });
     }
   }
 
-  // 3. Windmill (5x5x8)
+  // 3. Windmill (4x4x6) - stone/timber tower with subtle arms
   const windmill: BaseVoxel[] = [];
-  for (let dy = 0; dy < 6; dy++) {
+  for (let dy = 0; dy < 5; dy++) {
     for (let dz = -1; dz <= 1; dz++) {
       for (let dx = -1; dx <= 1; dx++) {
-        if (dx === 0 && dz === 0 && dy < 5) continue;
+        if (dx === 0 && dz === 0 && dy < 4) continue;
         windmill.push({
           dx,
           dy,
@@ -154,45 +146,42 @@ function buildTemplates(): Record<BaseKind, BaseVoxel[]> {
     }
   }
   for (const s of [-2, -1, 1, 2]) {
-    windmill.push({ dx: s, dy: 5, dz: 2, block: BlockId.LOG_OAK });
-    windmill.push({ dx: 0, dy: 5 + s, dz: 2, block: BlockId.LOG_OAK });
+    windmill.push({ dx: s, dy: 4, dz: 2, block: BlockId.LOG_OAK });
+    windmill.push({ dx: 0, dy: Math.max(1, Math.min(5, 4 + s)), dz: 2, block: BlockId.LOG_OAK });
   }
-  windmill.push({ dx: 0, dy: 5, dz: 2, block: BlockId.COBBLE });
-  windmill.push({ dx: 0, dy: 6, dz: 0, block: BlockId.ROOF_TILE });
+  windmill.push({ dx: 0, dy: 4, dz: 2, block: BlockId.COBBLE });
+  windmill.push({ dx: 0, dy: 5, dz: 0, block: BlockId.LOG_SPRUCE });
 
-  // 4. Cottage (5x5x5)
+  // 4. Cottage (4x4x4)
   const cottage: BaseVoxel[] = [];
   for (let dy = 0; dy < 3; dy++) {
-    for (let dz = -2; dz <= 2; dz++) {
-      for (let dx = -2; dx <= 2; dx++) {
-        const edge = Math.abs(dx) === 2 || Math.abs(dz) === 2;
+    for (let dz = -2; dz <= 1; dz++) {
+      for (let dx = -2; dx <= 1; dx++) {
+        const edge = dx === -2 || dx === 1 || dz === -2 || dz === 1;
         if (!edge) continue;
-        if (dy === 1 && dz === 2 && dx === 0) continue;
-        const corner = Math.abs(dx) === 2 && Math.abs(dz) === 2;
+        if (dy === 1 && dz === 1 && dx === 0) continue;
+        const corner = (dx === -2 || dx === 1) && (dz === -2 || dz === 1);
         cottage.push({
           dx,
           dy,
           dz,
-          block: dy === 0 ? BlockId.COBBLE : corner ? BlockId.LOG_OAK : BlockId.PLANK,
+          block: dy === 0 ? BlockId.COBBLE : corner ? BlockId.LOG_SPRUCE : BlockId.PLANK,
         });
       }
     }
   }
-  for (let dz = -2; dz <= 2; dz++) {
-    for (let dx = -2; dx <= 2; dx++) {
-      cottage.push({ dx, dy: 3, dz, block: BlockId.ROOF_TILE });
-      if (Math.abs(dx) <= 1 && Math.abs(dz) <= 1) {
-        cottage.push({ dx, dy: 4, dz, block: BlockId.ROOF_TILE });
-      }
+  for (let dz = -2; dz <= 1; dz++) {
+    for (let dx = -2; dx <= 1; dx++) {
+      cottage.push({ dx, dy: 3, dz, block: BlockId.ROCK_TAN });
     }
   }
 
-  // 5. Watchtower (3x3x6) - Smallest Battleship target
+  // 5. Watchtower (3x3x5) - smallest sneaky lookout
   const watchtower: BaseVoxel[] = [];
-  for (let dy = 0; dy < 5; dy++) {
+  for (let dy = 0; dy < 4; dy++) {
     for (let dz = -1; dz <= 1; dz++) {
       for (let dx = -1; dx <= 1; dx++) {
-        if (dx === 0 && dz === 0 && dy < 4) continue;
+        if (dx === 0 && dz === 0 && dy < 3) continue;
         const corner = Math.abs(dx) === 1 && Math.abs(dz) === 1;
         watchtower.push({
           dx,
@@ -205,7 +194,7 @@ function buildTemplates(): Record<BaseKind, BaseVoxel[]> {
   }
   for (let dz = -1; dz <= 1; dz++) {
     for (let dx = -1; dx <= 1; dx++) {
-      watchtower.push({ dx, dy: 5, dz, block: BlockId.ROOF_TILE });
+      watchtower.push({ dx, dy: 4, dz, block: BlockId.LOG_SPRUCE });
     }
   }
 
@@ -319,8 +308,7 @@ export function validateBasePlacement(
     return { valid: false, reason: 'Invalid elevation', y: centerH + 1 };
   }
 
-  const maxSlope = kind === 'fortress' || kind === 'barn' ? 4 : 3;
-  if (maxH - minH > maxSlope) {
+  if (maxH - minH > 3) {
     return { valid: false, reason: 'Ground too steep', y: centerH + 1 };
   }
 
@@ -360,7 +348,6 @@ export function stampBase(
   world: VoxelWorld,
   base: PlacedBase,
   trackDirty = true,
-  skipInsideRadius?: { center: Vec3; radius: number },
 ): VoxelPatch[] {
   const patches: VoxelPatch[] = [];
   const { halfX, halfZ } = getRotatedHalfExtents(base.kind, base.rotation);
@@ -369,7 +356,7 @@ export function stampBase(
     for (let dx = -halfX; dx <= halfX; dx++) {
       const wx = base.x + dx;
       const wz = base.z + dz;
-      for (let y = base.y; y < Math.min(WORLD_Y, base.y + 9); y++) {
+      for (let y = base.y; y < Math.min(WORLD_Y, base.y + 8); y++) {
         const cur = world.get(wx, y, wz);
         if (
           cur === BlockId.LOG_OAK ||
@@ -393,16 +380,6 @@ export function stampBase(
 
   for (const v of getBaseWorldVoxels(base)) {
     if (!world.inBounds(v.x, v.y, v.z)) continue;
-    if (skipInsideRadius) {
-      const d = Math.hypot(
-        v.x + 0.5 - skipInsideRadius.center.x,
-        v.y + 0.5 - skipInsideRadius.center.y,
-        v.z + 0.5 - skipInsideRadius.center.z,
-      );
-      if (d < skipInsideRadius.radius) {
-        continue;
-      }
-    }
     world.set(v.x, v.y, v.z, v.block, trackDirty);
     patches.push({ x: v.x, y: v.y, z: v.z, b: v.block });
   }
@@ -429,49 +406,6 @@ export function evaluateBaseDamage(
     if (baseDist > splashRadius + 6.5) continue;
 
     const voxels = getBaseWorldVoxels(base);
-    const splashDmg = baseDist < splashRadius ? Math.round(18 * (1 - baseDist / splashRadius)) : 0;
-
-    if (!base.revealed) {
-      let destroyedCount = 0;
-      for (const v of voxels) {
-        const vd = Math.hypot(
-          v.x + 0.5 - center.x,
-          v.y + 0.5 - center.y,
-          v.z + 0.5 - center.z,
-        );
-        if (vd < radius + 0.65) {
-          destroyedCount++;
-        }
-      }
-      if (destroyedCount === 0 && splashDmg === 0) continue;
-
-      const voxelDmg = Math.round(
-        base.maxHp * 2.2 * (destroyedCount / Math.max(1, base.totalVoxels)),
-      );
-      const dmg = Math.max(1, voxelDmg + splashDmg);
-
-      base.revealed = true;
-      base.hp = Math.max(0, base.hp - dmg);
-      base.aliveVoxels = Math.max(0, base.totalVoxels - destroyedCount);
-
-      const revealedPatches = stampBase(world, base, true, { center, radius: radius + 0.65 });
-
-      let newlyDestroyed = false;
-      if (base.hp === 0) {
-        base.destroyed = true;
-        newlyDestroyed = true;
-      }
-
-      events.push({
-        base,
-        damage: dmg,
-        newlyRevealed: true,
-        newlyDestroyed,
-        revealedPatches,
-      });
-      continue;
-    }
-
     let newAlive = 0;
     for (const v of voxels) {
       if (BLOCK_LIST[world.get(v.x, v.y, v.z)].solid) {
@@ -484,8 +418,15 @@ export function evaluateBaseDamage(
     const voxelDmg = Math.round(
       base.maxHp * 2.2 * (destroyedDelta / Math.max(1, base.totalVoxels)),
     );
+    const splashDmg = baseDist < splashRadius ? Math.round(18 * (1 - baseDist / splashRadius)) : 0;
     const dmg = voxelDmg + splashDmg;
     if (dmg <= 0) continue;
+
+    let newlyRevealed = false;
+    if (!base.revealed) {
+      base.revealed = true;
+      newlyRevealed = true;
+    }
 
     base.hp = Math.max(0, base.hp - dmg);
     let newlyDestroyed = false;
@@ -497,7 +438,7 @@ export function evaluateBaseDamage(
     events.push({
       base,
       damage: dmg,
-      newlyRevealed: false,
+      newlyRevealed,
       newlyDestroyed,
       revealedPatches: [],
     });
@@ -515,13 +456,12 @@ export function settleBasesAfterCrater(
   const slipped: SlippedBaseEvent[] = [];
 
   for (const base of bases) {
-    if (base.side === 1 && !base.revealed) continue;
     const baseDist = Math.hypot(
       base.x + 0.5 - center.x,
       base.y + 2 - center.y,
       base.z + 0.5 - center.z,
     );
-    if (baseDist > radius + 9.5) continue;
+    if (baseDist > radius + 8.5) continue;
 
     const surviving: Array<{ x: number; y: number; z: number; block: BlockId }> = [];
     for (const v of getBaseWorldVoxels(base)) {
@@ -583,6 +523,7 @@ export function settleBasesAfterCrater(
 
     const fallDamage = !base.destroyed ? drop * 12 : 0;
     if (fallDamage > 0) {
+      base.revealed = true;
       base.hp = Math.max(0, base.hp - fallDamage);
       if (base.hp === 0) base.destroyed = true;
     }

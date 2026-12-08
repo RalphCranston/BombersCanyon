@@ -6,13 +6,13 @@ import {
   BlockId,
   WORLD_X,
   WORLD_Z,
+  VoxelWorld,
   validateBasePlacement,
   type BaseKind,
   type GeneratedWorld,
   type PlacedBase,
   type PlatformSite,
   type ShotRecord,
-  type VoxelWorld,
 } from '@bombers/shared';
 
 const MINI_X = 128;
@@ -335,7 +335,13 @@ export class MiniMapTable {
     ];
   }
 
-  private sampleDownsampledCell(world: VoxelWorld, mx: number, my: number, mz: number): BlockId {
+  private sampleDownsampledCell(
+    world: VoxelWorld,
+    mx: number,
+    my: number,
+    mz: number,
+    hiddenVoxels?: ReadonlySet<number>,
+  ): BlockId {
     const wx0 = mx * 2;
     const wy0 = my * 2;
     const wz0 = mz * 2;
@@ -346,7 +352,11 @@ export class MiniMapTable {
     for (let dy = 0; dy < 2; dy++) {
       for (let dz = 0; dz < 2; dz++) {
         for (let dx = 0; dx < 2; dx++) {
-          const b = world.get(wx0 + dx, wy0 + dy, wz0 + dz);
+          const wx = wx0 + dx;
+          const wy = wy0 + dy;
+          const wz = wz0 + dz;
+          if (hiddenVoxels && hiddenVoxels.has(VoxelWorld.index(wx, wy, wz))) continue;
+          const b = world.get(wx, wy, wz);
           if (b === BlockId.AIR) continue;
           let prio = 2;
           if (b === BlockId.WATER) prio = 1;
@@ -370,6 +380,7 @@ export class MiniMapTable {
     maxWx = WORLD_X - 1,
     minWz = 0,
     maxWz = WORLD_Z - 1,
+    hiddenVoxels?: ReadonlySet<number>,
   ): void {
     const mx0 = Math.max(0, Math.floor(minWx / 2) - 1);
     const mx1 = Math.min(MINI_X - 1, Math.ceil(maxWx / 2) + 1);
@@ -379,7 +390,13 @@ export class MiniMapTable {
     for (let my = 0; my < MINI_Y; my++) {
       for (let mz = mz0; mz <= mz1; mz++) {
         for (let mx = mx0; mx <= mx1; mx++) {
-          this.miniGrid[this.miniIndex(mx, my, mz)] = this.sampleDownsampledCell(world, mx, my, mz);
+          this.miniGrid[this.miniIndex(mx, my, mz)] = this.sampleDownsampledCell(
+            world,
+            mx,
+            my,
+            mz,
+            hiddenVoxels,
+          );
         }
       }
     }
@@ -601,8 +618,13 @@ export class MiniMapTable {
       if (mCount >= MAX_BASE_MARKERS) break;
       const spec = BASE_SPECS[b.kind];
       const [mx, my, mz] = this.worldToMap(b.x + 0.5, b.y, b.z + 0.5);
-      const colorHex = b.destroyed ? 0x64748b : b.side === 0 ? 0x22ff66 : 0xff3b30;
-      const sizeScale = 0.72 + (spec.width / 9) * 0.55;
+      const colorHex =
+        b.side === 0
+          ? healthGlowColor(b.hp, b.maxHp, b.destroyed)
+          : b.destroyed
+            ? 0x64748b
+            : 0xff2d55;
+      const sizeScale = 0.72 + (spec.width / 6) * 0.52;
 
       // Ground footprint highlight pad
       this.dummy.position.set(mx, my + 0.005, mz);
@@ -834,4 +856,16 @@ export class MiniMapTable {
       reason: check.reason,
     };
   }
+}
+
+function healthGlowColor(hp: number, maxHp: number, destroyed: boolean): number {
+  if (destroyed || hp <= 0) return 0x475569;
+  const frac = Math.max(0, Math.min(1, hp / Math.max(1, maxHp)));
+  const cBlue = new THREE.Color(0x38bdf8);
+  const cAmber = new THREE.Color(0xf59e0b);
+  const cRed = new THREE.Color(0xff2d20);
+  if (frac >= 0.5) {
+    return cAmber.clone().lerp(cBlue, (frac - 0.5) * 2).getHex();
+  }
+  return cRed.clone().lerp(cAmber, frac * 2).getHex();
 }

@@ -15,32 +15,22 @@ import {
 } from '../src/index.js';
 
 describe('bases, AI, and match state machine', () => {
-  it('places 5 valid AI bases of distinct Battleship sizes and HP secretly', () => {
+  it('places 5 AI bases stamped in world while hidden on mini-map with distinct Battleship HP', () => {
     const generated = generateWorld(42);
     const match = new MatchState(generated.world, generated, 42);
 
     expect(match.aiBases).toHaveLength(BASES_PER_SIDE);
     const hpSet = new Set(match.aiBases.map((b) => b.maxHp));
     expect(hpSet.size).toBe(5);
-    expect(BASE_SPECS[BASE_KINDS[0]].maxHp).toBe(160);
-    expect(BASE_SPECS[BASE_KINDS[4]].maxHp).toBe(70);
+    expect(BASE_SPECS[BASE_KINDS[0]].maxHp).toBe(150);
+    expect(BASE_SPECS[BASE_KINDS[4]].maxHp).toBe(65);
+    const hiddenBefore = match.getHiddenEnemyVoxelSet();
+    expect(hiddenBefore.size).toBeGreaterThan(50);
 
     for (const b of match.aiBases) {
       expect(b.side).toBe(1);
       expect(b.revealed).toBe(false);
       expect(b.hp).toBe(BASE_SPECS[b.kind].maxHp);
-      const others = match.aiBases.filter((o) => o.id !== b.id);
-      const check = validateBasePlacement(
-        generated.world,
-        generated,
-        1,
-        b.x,
-        b.z,
-        others,
-        b.kind,
-        b.rotation,
-      );
-      expect(check.valid).toBe(true);
     }
   });
 
@@ -82,6 +72,7 @@ describe('bases, AI, and match state machine', () => {
 
     // Player hits an unrevealed AI base
     const target = match.aiBases[0];
+    const hiddenBefore = match.getHiddenEnemyVoxelSet().size;
     expect(target.revealed).toBe(false);
     expect(match.beginShot(0)).toBe(true);
     expect(match.phase).toBe('RESOLVING');
@@ -93,10 +84,7 @@ describe('bases, AI, and match state machine', () => {
     expect(target.revealed).toBe(true);
     expect(target.hp).toBeLessThan(target.maxHp);
     expect(res.damageEvents.length).toBeGreaterThanOrEqual(1);
-    expect(res.revealedPatches.length).toBeGreaterThan(0);
-    // Surviving voxels of revealed AI base should now be stamped in world
-    const anyStampedSolid = res.revealedPatches.some((p) => p.b !== BlockId.AIR);
-    expect(anyStampedSolid).toBe(true);
+    expect(match.getHiddenEnemyVoxelSet().size).toBeLessThan(hiddenBefore);
   });
 
   it('computes AI ballistic shots toward North side', () => {

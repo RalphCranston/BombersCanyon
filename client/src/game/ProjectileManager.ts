@@ -191,6 +191,7 @@ export class ProjectileManager {
         if (hitType === 'terrain') {
           const crater = carveCrater(this.world, impact, BLAST_RADIUS, arrow.seed);
           this.chunkManager.patchWorkers(crater.patches);
+          this.chunkManager.enqueueChunks(crater.dirtyChunks);
           this.chunkManager.enqueueDirty();
           this.explosionFX.spawnExplosion(impact, crater.removed);
           this.soundFX.playExplosion(dist);

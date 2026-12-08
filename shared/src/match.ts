@@ -4,6 +4,7 @@ import {
   BASE_KINDS,
   createPlacedBase,
   evaluateBaseDamage,
+  getBaseWorldVoxels,
   settleBasesAfterCrater,
   stampBase,
   validateBasePlacement,
@@ -17,7 +18,7 @@ import { BLAST_RADIUS, type VoxelPatch } from './explosion.js';
 import type { Side } from './platforms.js';
 import { createSeededNoise } from './rng.js';
 import type { GeneratedWorld } from './terrain.js';
-import type { VoxelWorld } from './world.js';
+import { VoxelWorld } from './world.js';
 
 export type MatchPhase = 'PLACEMENT' | 'PLAYER_TURN' | 'RESOLVING' | 'AI_TURN' | 'GAME_OVER';
 
@@ -63,9 +64,25 @@ export class MatchState {
     this.windRng = createSeededNoise(`${seed}:matchWind`).rng;
     this.rollWind();
 
-    // Pre-place AI bases secretly (not stamped into world until damaged!)
+    // Place AI bases and stamp them physically into the 3D canyon (hidden on mini-map until damaged)
     const placedAi = placeSideBases(this.world, this.generated, 1, seed, false);
+    for (const b of placedAi) {
+      stampBase(this.world, b, false);
+    }
     this.aiBases.push(...placedAi);
+  }
+
+  getHiddenEnemyVoxelSet(): Set<number> {
+    const hidden = new Set<number>();
+    for (const b of this.aiBases) {
+      if (b.revealed) continue;
+      for (const v of getBaseWorldVoxels(b)) {
+        if (this.world.inBounds(v.x, v.y, v.z)) {
+          hidden.add(VoxelWorld.index(v.x, v.y, v.z));
+        }
+      }
+    }
+    return hidden;
   }
 
   get allBases(): PlacedBase[] {
