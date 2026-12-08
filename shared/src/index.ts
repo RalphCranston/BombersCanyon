@@ -6,3 +6,6 @@ export * from './platforms.js';
 export * from './terrain.js';
 export * from './ballistics.js';
 export * from './explosion.js';
+export * from './bases.js';
+export * from './ai.js';
+export * from './match.js';

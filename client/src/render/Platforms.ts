@@ -8,7 +8,8 @@ export function createPlatformPlaceholders(platforms: readonly PlatformSite[]): 
   const count = platforms.length;
 
   // Stone foundation pillars (1 instanced draw call)
-  const pillarGeo = new THREE.BoxGeometry(3.2, PLATFORM_DECK_OFFSET, 3.2);
+  const pillarHeight = PLATFORM_DECK_OFFSET - 0.36;
+  const pillarGeo = new THREE.BoxGeometry(3.2, pillarHeight, 3.2);
   const pillarMat = new THREE.MeshBasicMaterial({ color: 0x767470 });
   const pillars = new THREE.InstancedMesh(pillarGeo, pillarMat, count);
 
@@ -35,7 +36,7 @@ export function createPlatformPlaceholders(platforms: readonly PlatformSite[]): 
     const cz = p.z + 0.5;
     const deckTop = p.floorY + PLATFORM_DECK_OFFSET;
 
-    dummy.position.set(cx, deckTop - PLATFORM_DECK_OFFSET * 0.5, cz);
+    dummy.position.set(cx, deckTop - 0.36 - pillarHeight * 0.5, cz);
     dummy.updateMatrix();
     pillars.setMatrixAt(idx, dummy.matrix);
 

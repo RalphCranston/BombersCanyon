@@ -23,6 +23,7 @@ export interface StepArrowResult {
   nextVel: Vec3;
   hit: ArrowHitType;
   impact?: Vec3;
+  oobNormal?: Vec3;
 }
 
 export interface SimulateArrowResult {
@@ -69,11 +70,32 @@ export function stepArrow(
     const sz = pos.z + dz * t;
 
     if (sx < 0 || sx >= WORLD_X || sz < 0 || sz >= WORLD_Z || sy < 0) {
+      let ix = sx;
+      let iy = sy;
+      let iz = sz;
+      let oobNormal: Vec3 = { x: 0, y: 0, z: -1 };
+      if (sx < 0) {
+        ix = 0.05;
+        oobNormal = { x: 1, y: 0, z: 0 };
+      } else if (sx >= WORLD_X) {
+        ix = WORLD_X - 0.05;
+        oobNormal = { x: -1, y: 0, z: 0 };
+      } else if (sz < 0) {
+        iz = 0.05;
+        oobNormal = { x: 0, y: 0, z: 1 };
+      } else if (sz >= WORLD_Z) {
+        iz = WORLD_Z - 0.05;
+        oobNormal = { x: 0, y: 0, z: -1 };
+      } else if (sy < 0) {
+        iy = 0.5;
+        oobNormal = { x: 0, y: 1, z: 0 };
+      }
       return {
         nextPos,
         nextVel,
         hit: 'oob',
-        impact: { x: sx, y: sy, z: sz },
+        impact: { x: ix, y: iy, z: iz },
+        oobNormal,
       };
     }
 

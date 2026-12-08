@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { Vec3 } from '@bombers/shared';
+import type { MatchPhase, Side, Vec3 } from '@bombers/shared';
 
 interface MenuButtonRect {
   id: string;
@@ -14,9 +14,25 @@ interface MenuButtonRect {
 
 export interface VrMenuCallbacks {
   onSelectPlatform: (index: number) => void;
+  onAutoPlace: () => void;
+  onToggleBinoculars: () => boolean;
   onTogglePracticeArc: () => boolean;
   onToggleFps: () => boolean;
-  onNewWind: () => void;
+  onNewMatch: () => void;
+}
+
+export interface VrMenuState {
+  phase: MatchPhase;
+  placedCount: number;
+  playerRemaining: number;
+  aiRemaining: number;
+  turnTimer: number;
+  winner: Side | null;
+  activePlatformIdx: number;
+  binocularsOn: boolean;
+  practiceArcOn: boolean;
+  fpsOn: boolean;
+  wind: Vec3;
 }
 
 export class VrMenuPanel {
@@ -34,10 +50,19 @@ export class VrMenuPanel {
   private readonly laserGeo: THREE.BufferGeometry;
   private readonly callbacks: VrMenuCallbacks;
 
-  private activePlatformIdx = 1;
-  private practiceArcOn = false;
-  private fpsOn = false;
-  private wind: Vec3 = { x: 0, y: 0, z: 0 };
+  private state: VrMenuState = {
+    phase: 'PLACEMENT',
+    placedCount: 0,
+    playerRemaining: 0,
+    aiRemaining: 5,
+    turnTimer: 60,
+    winner: null,
+    activePlatformIdx: 1,
+    binocularsOn: false,
+    practiceArcOn: false,
+    fpsOn: false,
+    wind: { x: 0, y: 0, z: 0 },
+  };
   private hoveredId: string | null = null;
   private pointed = false;
   private dirty = true;
@@ -65,7 +90,6 @@ export class VrMenuPanel {
     this.mesh.rotation.y = 0.56;
     this.mesh.visible = false;
 
-    // Right-hand laser pointer line (in world/rig space, updated when hovering menu)
     this.laserPos = new Float32Array([0, 0, 0, 0, 0, -1]);
     this.laserGeo = new THREE.BufferGeometry();
     this.laserGeo.setAttribute('position', new THREE.BufferAttribute(this.laserPos, 3));
@@ -101,31 +125,27 @@ export class VrMenuPanel {
     return this.mesh.visible;
   }
 
-  setState(state: {
-    activePlatformIdx?: number;
-    practiceArcOn?: boolean;
-    fpsOn?: boolean;
-    wind?: Vec3;
-  }): void {
-    if (state.activePlatformIdx !== undefined) this.activePlatformIdx = state.activePlatformIdx;
-    if (state.practiceArcOn !== undefined) this.practiceArcOn = state.practiceArcOn;
-    if (state.fpsOn !== undefined) this.fpsOn = state.fpsOn;
-    if (state.wind !== undefined) this.wind = { ...state.wind };
+  setState(partial: Partial<VrMenuState>): void {
+    Object.assign(this.state, partial);
+    if (partial.wind) {
+      this.state.wind = { ...partial.wind };
+    }
     this.dirty = true;
   }
 
   private getButtons(): MenuButtonRect[] {
+    const isPlacement = this.state.phase === 'PLACEMENT';
     return [
       {
         id: 'plat-0',
         label: 'West',
         x: 40,
-        y: 178,
+        y: 194,
         w: 210,
-        h: 64,
-        active: this.activePlatformIdx === 0,
+        h: 58,
+        active: this.state.activePlatformIdx === 0,
         onClick: () => {
-          this.activePlatformIdx = 0;
+          this.state.activePlatformIdx = 0;
           this.callbacks.onSelectPlatform(0);
           this.dirty = true;
         },
@@ -134,12 +154,12 @@ export class VrMenuPanel {
         id: 'plat-1',
         label: 'Centre',
         x: 279,
-        y: 178,
+        y: 194,
         w: 210,
-        h: 64,
-        active: this.activePlatformIdx === 1,
+        h: 58,
+        active: this.state.activePlatformIdx === 1,
         onClick: () => {
-          this.activePlatformIdx = 1;
+          this.state.activePlatformIdx = 1;
           this.callbacks.onSelectPlatform(1);
           this.dirty = true;
         },
@@ -148,61 +168,88 @@ export class VrMenuPanel {
         id: 'plat-2',
         label: 'East',
         x: 518,
-        y: 178,
+        y: 194,
         w: 210,
-        h: 64,
-        active: this.activePlatformIdx === 2,
+        h: 58,
+        active: this.state.activePlatformIdx === 2,
         onClick: () => {
-          this.activePlatformIdx = 2;
+          this.state.activePlatformIdx = 2;
           this.callbacks.onSelectPlatform(2);
           this.dirty = true;
         },
       },
+      isPlacement
+        ? {
+            id: 'auto-place',
+            label: 'Auto-Place Bases',
+            x: 40,
+            y: 288,
+            w: 332,
+            h: 58,
+            active: true,
+            onClick: () => {
+              this.callbacks.onAutoPlace();
+              this.dirty = true;
+            },
+          }
+        : {
+            id: 'bino',
+            label: `Binoculars (B): ${this.state.binocularsOn ? 'ON' : 'OFF'}`,
+            x: 40,
+            y: 288,
+            w: 332,
+            h: 58,
+            active: this.state.binocularsOn,
+            onClick: () => {
+              this.state.binocularsOn = this.callbacks.onToggleBinoculars();
+              this.dirty = true;
+            },
+          },
       {
         id: 'arc',
-        label: `Practice Arc: ${this.practiceArcOn ? 'ON' : 'OFF'}`,
-        x: 40,
-        y: 282,
+        label: `Practice Arc: ${this.state.practiceArcOn ? 'ON' : 'OFF'}`,
+        x: 396,
+        y: 288,
         w: 332,
-        h: 64,
-        active: this.practiceArcOn,
+        h: 58,
+        active: this.state.practiceArcOn,
         onClick: () => {
-          this.practiceArcOn = this.callbacks.onTogglePracticeArc();
+          this.state.practiceArcOn = this.callbacks.onTogglePracticeArc();
           this.dirty = true;
         },
       },
       {
         id: 'fps',
-        label: `FPS Panel: ${this.fpsOn ? 'ON' : 'OFF'}`,
-        x: 396,
-        y: 282,
-        w: 332,
-        h: 64,
-        active: this.fpsOn,
+        label: `FPS: ${this.state.fpsOn ? 'ON' : 'OFF'}`,
+        x: 380,
+        y: 388,
+        w: 118,
+        h: 58,
+        active: this.state.fpsOn,
         onClick: () => {
-          this.fpsOn = this.callbacks.onToggleFps();
+          this.state.fpsOn = this.callbacks.onToggleFps();
           this.dirty = true;
         },
       },
       {
-        id: 'wind',
-        label: 'New Wind',
-        x: 396,
-        y: 386,
-        w: 162,
-        h: 64,
+        id: 'rematch',
+        label: 'New Match',
+        x: 508,
+        y: 388,
+        w: 120,
+        h: 58,
         onClick: () => {
-          this.callbacks.onNewWind();
+          this.callbacks.onNewMatch();
           this.dirty = true;
         },
       },
       {
         id: 'hide',
-        label: 'Hide (Y)',
-        x: 574,
-        y: 386,
-        w: 154,
-        h: 64,
+        label: 'Hide',
+        x: 638,
+        y: 388,
+        w: 90,
+        h: 58,
         onClick: () => {
           this.setVisible(false);
         },
@@ -277,42 +324,66 @@ export class VrMenuPanel {
 
   private redraw(): void {
     this.dirty = false;
-    const { ctx, canvas } = this;
+    const { ctx, canvas, state } = this;
     ctx.clearRect(0, 0, canvas.width, canvas.height);
 
-    // Panel backdrop
-    ctx.fillStyle = 'rgba(15, 22, 34, 0.90)';
-    ctx.strokeStyle = 'rgba(245, 158, 11, 0.75)';
+    ctx.fillStyle = 'rgba(15, 22, 34, 0.92)';
+    ctx.strokeStyle = 'rgba(245, 158, 11, 0.8)';
     ctx.lineWidth = 4;
     ctx.beginPath();
     ctx.roundRect(6, 6, canvas.width - 12, canvas.height - 12, 22);
     ctx.fill();
     ctx.stroke();
 
-    // Header
+    // Header + match phase banner
     ctx.fillStyle = '#fbbf24';
-    ctx.font = 'bold 34px system-ui, sans-serif';
-    ctx.fillText("BOMBERS' CANYON", 40, 56);
+    ctx.font = 'bold 30px system-ui, sans-serif';
+    ctx.fillText("BOMBERS' CANYON", 40, 52);
+
+    const phaseText = formatPhase(state);
+    ctx.fillStyle =
+      state.phase === 'GAME_OVER'
+        ? state.winner === 0
+          ? '#4ade80'
+          : '#f87171'
+        : state.phase === 'PLAYER_TURN'
+          ? '#4ade80'
+          : '#38bdf8';
+    ctx.font = 'bold 26px system-ui, sans-serif';
+    const pw = ctx.measureText(phaseText).width;
+    ctx.fillText(phaseText, canvas.width - 40 - pw, 52);
+
+    // Score & instructions
+    ctx.fillStyle = '#e2e8f0';
+    ctx.font = '20px system-ui, sans-serif';
+    ctx.fillText(
+      `Your Bases: ${state.playerRemaining}/5   •   Enemy Remaining: ${state.aiRemaining}/5`,
+      40,
+      90,
+    );
 
     ctx.fillStyle = '#cbd5e1';
-    ctx.font = '20px system-ui, sans-serif';
-    ctx.fillText('Left hand: bow   •   Right trigger near string: draw & release', 40, 92);
-    ctx.fillText('Point right hand at menu + trigger to click   •   Y button: toggle menu', 40, 120);
+    ctx.font = '18px system-ui, sans-serif';
+    ctx.fillText(
+      state.phase === 'PLACEMENT'
+        ? 'Point at right mini-map + trigger to place 5 bases (A rotates, or Auto-Place)'
+        : 'Left hand: bow • Right trigger near string: shoot • B: Binoculars • Y: Menu',
+      40,
+      122,
+    );
 
-    // Section labels
     ctx.fillStyle = '#94a3b8';
-    ctx.font = 'bold 18px system-ui, sans-serif';
-    ctx.fillText('FIRING PLATFORM', 40, 164);
-    ctx.fillText('OPTIONS', 40, 268);
+    ctx.font = 'bold 17px system-ui, sans-serif';
+    ctx.fillText('FIRING PLATFORM', 40, 178);
+    ctx.fillText('TOOLS & OPTIONS', 40, 274);
 
     // Wind readout
-    const windSpeed = Math.hypot(this.wind.x, this.wind.z);
-    const windDir = formatWindDir(this.wind.x, this.wind.z);
+    const windSpeed = Math.hypot(state.wind.x, state.wind.z);
+    const windDir = formatWindDir(state.wind.x, state.wind.z);
     ctx.fillStyle = '#e2e8f0';
-    ctx.font = 'bold 26px system-ui, sans-serif';
-    ctx.fillText(`Wind: ${windSpeed.toFixed(1)} m/s ${windDir}`, 40, 428);
+    ctx.font = 'bold 24px system-ui, sans-serif';
+    ctx.fillText(`Wind: ${windSpeed.toFixed(1)} m/s ${windDir}`, 40, 426);
 
-    // Buttons
     for (const btn of this.getButtons()) {
       const hovered = this.hoveredId === btn.id;
       ctx.fillStyle = btn.active
@@ -330,18 +401,26 @@ export class VrMenuPanel {
       ctx.stroke();
 
       ctx.fillStyle = '#ffffff';
-      ctx.font = 'bold 24px system-ui, sans-serif';
+      ctx.font = 'bold 21px system-ui, sans-serif';
       const textWidth = ctx.measureText(btn.label).width;
-      ctx.fillText(btn.label, btn.x + (btn.w - textWidth) * 0.5, btn.y + 41);
+      ctx.fillText(btn.label, btn.x + (btn.w - textWidth) * 0.5, btn.y + 37);
     }
 
     this.texture.needsUpdate = true;
   }
 }
 
+function formatPhase(s: VrMenuState): string {
+  if (s.phase === 'PLACEMENT') return `PLACE BASES (${s.placedCount}/5)`;
+  if (s.phase === 'PLAYER_TURN') return `YOUR TURN • ${Math.ceil(s.turnTimer)}s`;
+  if (s.phase === 'RESOLVING') return 'SHOT IN FLIGHT...';
+  if (s.phase === 'AI_TURN') return 'OPPONENT TURN';
+  return s.winner === 0 ? 'VICTORY!' : 'DEFEAT';
+}
+
 function formatWindDir(wx: number, wz: number): string {
   if (Math.hypot(wx, wz) < 0.15) return 'Calm';
-  const angle = Math.atan2(wx, -wz); // 0 = N (-Z), +PI/2 = E (+X)
+  const angle = Math.atan2(wx, -wz);
   const dirs = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
   const idx = Math.round(((angle + Math.PI * 2) % (Math.PI * 2)) / (Math.PI / 4)) % 8;
   return dirs[idx];

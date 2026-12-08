@@ -31,6 +31,13 @@ interface FlashItem {
   maxAge: number;
 }
 
+interface RippleItem {
+  mesh: THREE.Mesh;
+  mat: THREE.ShaderMaterial;
+  age: number;
+  maxAge: number;
+}
+
 const BLOCK_TINTS: Partial<Record<BlockId, number>> = {
   [BlockId.GRASS]: 0x62a03c,
   [BlockId.DIRT]: 0x7c5436,
@@ -56,7 +63,9 @@ export class ExplosionFX {
   private readonly debrisPool: DebrisItem[] = [];
   private readonly smokePool: SmokeItem[] = [];
   private readonly flashes: FlashItem[] = [];
+  private readonly ripples: RippleItem[] = [];
   private readonly flashGeo = new THREE.SphereGeometry(1, 12, 10);
+  private readonly rippleGeo = new THREE.PlaneGeometry(24, 24);
   private readonly dummy = new THREE.Object3D();
   private readonly tmpColor = new THREE.Color();
   private debrisCursor = 0;
@@ -242,6 +251,97 @@ export class ExplosionFX {
     }
   }
 
+  spawnBoundaryRipple(impact: Vec3, normal: Vec3): void {
+    const mat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      uniforms: {
+        uProgress: { value: 0 },
+      },
+      vertexShader: /* glsl */ `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv * 2.0 - 1.0;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform float uProgress;
+        varying vec2 vUv;
+        void main() {
+          float r = length(vUv);
+          if (r > 1.0) discard;
+
+          float wave1 = exp(-pow((r - uProgress * 0.95) * 16.0, 2.0));
+          float wave2 = exp(-pow((r - max(0.0, uProgress - 0.16) * 0.95) * 18.0, 2.0));
+          float wave3 = exp(-pow((r - max(0.0, uProgress - 0.32) * 0.95) * 20.0, 2.0));
+          float rings = wave1 + 0.7 * wave2 + 0.45 * wave3;
+
+          vec2 grid = abs(fract(vUv * 8.0) - 0.5);
+          float gridLine = 1.0 - smoothstep(0.02, 0.08, min(grid.x, grid.y));
+          float edgeFade = smoothstep(1.0, 0.25, r);
+          float timeFade = 1.0 - smoothstep(0.55, 1.0, uProgress);
+
+          vec3 cyan = vec3(0.22, 0.74, 0.97);
+          vec3 amber = vec3(0.96, 0.62, 0.04);
+          vec3 col = mix(cyan, amber, clamp(wave1 * 0.65, 0.0, 1.0));
+          float alpha = clamp((rings * 0.85 + gridLine * 0.25 * (rings + 0.15)) * edgeFade * timeFade, 0.0, 1.0);
+          gl_FragColor = vec4(col, alpha);
+        }
+      `,
+    });
+
+    const mesh = new THREE.Mesh(this.rippleGeo, mat);
+    mesh.position.set(
+      impact.x + normal.x * 0.25,
+      impact.y + normal.y * 0.25,
+      impact.z + normal.z * 0.25,
+    );
+    mesh.lookAt(
+      impact.x + normal.x * 2,
+      impact.y + normal.y * 2,
+      impact.z + normal.z * 2,
+    );
+    mesh.renderOrder = 10;
+    this.group.add(mesh);
+    this.ripples.push({ mesh, mat, age: 0, maxAge: 1.4 });
+
+    // Flash + brief smoke at boundary hit
+    const flashMat = new THREE.MeshBasicMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0.85,
+    });
+    const flash = new THREE.Mesh(this.flashGeo, flashMat);
+    flash.position.set(impact.x, impact.y, impact.z);
+    flash.scale.setScalar(1.0);
+    this.group.add(flash);
+    this.flashes.push({ mesh: flash, age: 0, maxAge: 0.35 });
+
+    for (let i = 0; i < 8; i++) {
+      const slotIdx = this.smokeCursor;
+      this.smokeCursor = (this.smokeCursor + 1) % MAX_SMOKE;
+      const item = this.smokePool[slotIdx];
+      item.active = true;
+      item.pos.set(impact.x, impact.y, impact.z);
+      item.vel.set(
+        normal.x * 3 + (Math.random() - 0.5) * 2.5,
+        1.5 + Math.random() * 2.5,
+        normal.z * 3 + (Math.random() - 0.5) * 2.5,
+      );
+      item.scale = 0.6;
+      item.maxScale = 2.0;
+      item.age = 0;
+      item.maxAge = 1.2;
+      this.smokeMesh.setColorAt(slotIdx, this.tmpColor.setHex(0x7dd3fc));
+    }
+    if (this.smokeMesh.instanceColor) {
+      this.smokeMesh.instanceColor.needsUpdate = true;
+    }
+  }
+
   update(dt: number): void {
     // Flashes
     for (let i = this.flashes.length - 1; i >= 0; i--) {
@@ -256,6 +356,20 @@ export class ExplosionFX {
         const s = 1.2 + t * 5.2;
         f.mesh.scale.setScalar(s);
         (f.mesh.material as THREE.MeshBasicMaterial).opacity = (1 - t) * 0.9;
+      }
+    }
+
+    // Boundary ripples
+    for (let i = this.ripples.length - 1; i >= 0; i--) {
+      const r = this.ripples[i];
+      r.age += dt;
+      const t = r.age / r.maxAge;
+      if (t >= 1) {
+        this.group.remove(r.mesh);
+        r.mat.dispose();
+        this.ripples.splice(i, 1);
+      } else {
+        r.mat.uniforms.uProgress.value = t;
       }
     }
 

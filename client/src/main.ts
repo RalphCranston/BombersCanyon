@@ -1,13 +1,22 @@
 import * as THREE from 'three';
-import { createSeededNoise, generateWorld, type Vec3 } from '@bombers/shared';
+import {
+  MatchState,
+  generateWorld,
+  stampBase,
+  type VoxelPatch,
+} from '@bombers/shared';
 import { SoundFX } from './audio/SoundFX.js';
+import { Binoculars } from './game/Binoculars.js';
 import { BowSystem } from './game/BowSystem.js';
 import { ExplosionFX } from './game/ExplosionFX.js';
 import { ProjectileManager } from './game/ProjectileManager.js';
+import { OpponentAvatar } from './render/OpponentAvatar.js';
 import { createPlatformPlaceholders } from './render/Platforms.js';
 import { setupSky } from './render/Sky.js';
 import { createVoxelMaterials } from './render/VoxelMaterial.js';
 import { WindFlag } from './render/WindFlag.js';
+import { BaseHealthBars } from './ui/BaseHealthBars.js';
+import { MiniMapTable } from './ui/MiniMapTable.js';
 import { VrDebugPanel } from './ui/VrDebugPanel.js';
 import { VrMenuPanel } from './ui/VrMenuPanel.js';
 import { ChunkManager } from './voxel/ChunkManager.js';
@@ -46,7 +55,7 @@ function connectWebSocket(statusEl: HTMLElement, seed: number): void {
     new URLSearchParams(window.location.search).has('ws');
 
   if (!isDevOrServerPort || window.location.hostname.endsWith('.github.io')) {
-    statusEl.textContent = `Solo sandbox • Seed ${seed}`;
+    statusEl.textContent = `Vs Computer • Seed ${seed}`;
     return;
   }
 
@@ -68,10 +77,10 @@ function connectWebSocket(statusEl: HTMLElement, seed: number): void {
     }
   });
   ws.addEventListener('close', () => {
-    statusEl.textContent = `Offline preview • Seed ${seed}`;
+    statusEl.textContent = `Vs Computer • Seed ${seed}`;
   });
   ws.addEventListener('error', () => {
-    statusEl.textContent = `Offline preview • Seed ${seed}`;
+    statusEl.textContent = `Vs Computer • Seed ${seed}`;
   });
 }
 
@@ -84,6 +93,7 @@ async function init(): Promise<void> {
   const btnCpu = document.getElementById('btn-cpu') as HTMLButtonElement;
   const btnVr = document.getElementById('btn-vr') as HTMLButtonElement;
 
+  const params = new URLSearchParams(window.location.search);
   const seed = parseSeed();
   connectWebSocket(statusEl, seed);
 
@@ -142,12 +152,6 @@ async function init(): Promise<void> {
     }
   });
 
-  btnCpu.addEventListener('click', () => {
-    soundFX.unlock();
-    statusEl.textContent = `Bow Sandbox (Click to aim, Hold LMB/F to shoot) • Seed ${seed}`;
-    renderer.domElement.requestPointerLock();
-  });
-
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(
     75,
@@ -160,10 +164,12 @@ async function init(): Promise<void> {
   const { horizonColor } = await setupSky(scene);
   const voxelMats = await createVoxelMaterials(horizonColor);
 
-  // Generate canyon world
+  // Generate canyon world & match state
   const genStart = performance.now();
   const generated = generateWorld(seed);
   const genMs = Math.round(performance.now() - genStart);
+
+  const match = new MatchState(generated.world, generated, seed);
 
   const chunkManager = new ChunkManager(
     generated.world,
@@ -174,36 +180,93 @@ async function init(): Promise<void> {
   scene.add(chunkManager.group);
   chunkManager.enqueueDirty();
 
-  // 6 platform placeholders + North side list
   const platformGroup = createPlatformPlaceholders(generated.platforms);
   scene.add(platformGroup);
+
   const northPlatforms = generated.platforms
     .filter((p) => p.side === 0)
     .sort((a, b) => a.index - b.index);
+  const southPlatforms = generated.platforms
+    .filter((p) => p.side === 1)
+    .sort((a, b) => a.index - b.index);
   const spawnPlatform = northPlatforms[1] ?? generated.platforms[0];
-
-  // Wind RNG & state
-  const windNoise = createSeededNoise(`${seed}:wind`);
-  const rollWind = (): Vec3 => {
-    const speed = windNoise.rng() * 3.8;
-    const angle = windNoise.rng() * Math.PI * 2;
-    return { x: Math.cos(angle) * speed, y: 0, z: Math.sin(angle) * speed };
-  };
-  let currentWind = rollWind();
 
   const vrDebugPanel = new VrDebugPanel();
   const windFlag = new WindFlag();
   windFlag.setPlatform(spawnPlatform);
-  windFlag.setWind(currentWind);
+  windFlag.setWind(match.wind);
   scene.add(windFlag.group);
+
+  const opponentAvatar = new OpponentAvatar();
+  opponentAvatar.setPlatform(southPlatforms[1] ?? generated.platforms[0]);
+  scene.add(opponentAvatar.group);
 
   const explosionFX = new ExplosionFX();
   scene.add(explosionFX.group);
+
+  const miniMap = new MiniMapTable();
+  miniMap.rebuildRegion(generated.world);
+
+  const baseHealthBars = new BaseHealthBars();
+  scene.add(baseHealthBars.group);
+
+  const binoculars = new Binoculars();
 
   let playerRig: PlayerRig;
   let bowSystem: BowSystem;
   let projectiles: ProjectileManager;
   let vrMenu: VrMenuPanel;
+  let placementRotation: 0 | 1 | 2 | 3 = 0;
+  let aiThinkTimer = 0;
+  let pendingAiShot: ReturnType<MatchState['planAiShot']> | null = null;
+
+  const syncUiAndMap = () => {
+    projectiles.setWind(match.wind);
+    windFlag.setWind(match.wind);
+    miniMap.updateEntities(match.allBases, match.shots, playerRig.activePlatform);
+    baseHealthBars.sync(match.allBases, camera);
+    vrMenu.setState({
+      phase: match.phase,
+      placedCount: match.playerBases.length,
+      playerRemaining: match.playerRemaining,
+      aiRemaining: match.aiRemaining,
+      turnTimer: match.turnTimer,
+      winner: match.winner,
+      activePlatformIdx: playerRig.activePlatform.index,
+      binocularsOn: binoculars.isActive,
+      practiceArcOn: bowSystem.practiceArcEnabled,
+      fpsOn: vrDebugPanel.visible,
+      wind: match.wind,
+    });
+    if (match.phase === 'PLACEMENT') {
+      statusEl.textContent = `Place 5 bases on Mini-Map (${match.playerBases.length}/5) or press G`;
+    } else if (match.phase === 'PLAYER_TURN') {
+      statusEl.textContent = `Your Turn (${Math.ceil(match.turnTimer)}s) • You ${match.playerRemaining}/5 • Enemy ${match.aiRemaining}/5`;
+    } else if (match.phase === 'RESOLVING') {
+      statusEl.textContent = 'Shot in flight...';
+    } else if (match.phase === 'AI_TURN') {
+      statusEl.textContent = `Opponent's Turn • You ${match.playerRemaining}/5 • Enemy ${match.aiRemaining}/5`;
+    } else {
+      statusEl.textContent =
+        match.winner === 0
+          ? `VICTORY! All enemy bases destroyed! (Press N for New Match)`
+          : `DEFEAT! Your bases were destroyed. (Press N for New Match)`;
+    }
+  };
+
+  const applyPatches = (patches: VoxelPatch[], minX?: number, maxX?: number, minZ?: number, maxZ?: number) => {
+    if (patches.length > 0) {
+      chunkManager.patchWorkers(patches);
+      chunkManager.enqueueDirty();
+    }
+    miniMap.rebuildRegion(generated.world, minX, maxX, minZ, maxZ);
+  };
+
+  const handleAutoPlace = () => {
+    const patches = match.autoPlaceRemainingPlayerBases();
+    applyPatches(patches);
+    syncUiAndMap();
+  };
 
   const selectPlatform = (idx: number) => {
     const target = northPlatforms[idx];
@@ -211,20 +274,32 @@ async function init(): Promise<void> {
     soundFX.playTeleport();
     playerRig.teleportToPlatform(target);
     windFlag.setPlatform(target);
-    vrMenu.setState({ activePlatformIdx: idx });
+    syncUiAndMap();
   };
 
-  const applyNewWind = () => {
-    currentWind = rollWind();
-    projectiles.setWind(currentWind);
-    windFlag.setWind(currentWind);
-    vrMenu.setState({ wind: currentWind });
+  const startNewMatch = () => {
+    const nextUrl = new URL(window.location.href);
+    nextUrl.searchParams.set('seed', String(Math.floor(Math.random() * 1_000_000)));
+    nextUrl.searchParams.delete('autoshot');
+    nextUrl.searchParams.delete('overshoot');
+    nextUrl.searchParams.delete('bino');
+    window.location.href = nextUrl.toString();
   };
 
   vrMenu = new VrMenuPanel({
     onSelectPlatform: (idx) => {
       soundFX.playClick();
       selectPlatform(idx);
+    },
+    onAutoPlace: () => {
+      soundFX.playClick();
+      handleAutoPlace();
+    },
+    onToggleBinoculars: () => {
+      soundFX.playClick();
+      const on = binoculars.toggle();
+      syncUiAndMap();
+      return on;
     },
     onTogglePracticeArc: () => {
       soundFX.playClick();
@@ -235,16 +310,10 @@ async function init(): Promise<void> {
       vrDebugPanel.toggle();
       return vrDebugPanel.visible;
     },
-    onNewWind: () => {
+    onNewMatch: () => {
       soundFX.playClick();
-      applyNewWind();
+      startNewMatch();
     },
-  });
-  vrMenu.setState({
-    activePlatformIdx: spawnPlatform.index,
-    practiceArcOn: false,
-    fpsOn: false,
-    wind: currentWind,
   });
   scene.add(vrMenu.laserLine);
 
@@ -256,24 +325,38 @@ async function init(): Promise<void> {
     crosshairEl,
     onToggleMenu: () => {
       soundFX.playClick();
-      vrMenu.setState({ fpsOn: vrDebugPanel.visible, wind: currentWind });
       vrMenu.toggle();
+      syncUiAndMap();
+    },
+    onToggleBinoculars: () => {
+      soundFX.playClick();
+      binoculars.toggle();
+      syncUiAndMap();
+    },
+    onToggleBinoZoom: () => {
+      if (binoculars.isActive) {
+        soundFX.playClick();
+        binoculars.toggleZoom();
+      }
+    },
+    onRotatePlacement: () => {
+      if (match.canPlayerPlace()) {
+        soundFX.playClick();
+        placementRotation = ((placementRotation + 1) % 4) as 0 | 1 | 2 | 3;
+      }
     },
     onSessionStart: () => {
       soundFX.unlock();
-      vrMenu.setState({
-        activePlatformIdx: playerRig.activePlatform.index,
-        practiceArcOn: bowSystem.practiceArcEnabled,
-        fpsOn: vrDebugPanel.visible,
-        wind: currentWind,
-      });
       vrMenu.setVisible(true);
+      syncUiAndMap();
     },
     onSessionEnd: () => {
       vrMenu.setVisible(false);
     },
   });
   playerRig.group.add(vrMenu.mesh);
+  playerRig.group.add(miniMap.group);
+  camera.add(binoculars.group);
   scene.add(playerRig.group);
 
   const tmpPlayerPos = new THREE.Vector3();
@@ -290,8 +373,36 @@ async function init(): Promise<void> {
         playerRig.pulseHaptics('right', rumble, 180);
       }
     },
+    onShotResolved: (ev) => {
+      const res = match.resolveImpact(ev.hit, ev.impact, ev.shooterSide);
+      if (res.revealedPatches.length > 0) {
+        chunkManager.patchWorkers(res.revealedPatches);
+        chunkManager.enqueueDirty();
+      }
+      if (res.winner !== null) {
+        // Reveal all unrevealed bases on game over
+        const endPatches: VoxelPatch[] = [];
+        for (const b of match.aiBases) {
+          if (!b.revealed) {
+            b.revealed = true;
+            endPatches.push(...stampBase(generated.world, b, true));
+          }
+        }
+        if (endPatches.length > 0) {
+          chunkManager.patchWorkers(endPatches);
+          chunkManager.enqueueDirty();
+        }
+      }
+      miniMap.rebuildRegion(
+        generated.world,
+        ev.impact.x - 8,
+        ev.impact.x + 8,
+        ev.impact.z - 8,
+        ev.impact.z + 8,
+      );
+      syncUiAndMap();
+    },
   });
-  projectiles.setWind(currentWind);
   scene.add(projectiles.group);
 
   bowSystem = new BowSystem({
@@ -299,10 +410,61 @@ async function init(): Promise<void> {
     projectiles,
     soundFX,
     isMenuPointed: () => vrMenu.isPointed,
+    onFire: (origin, velocity) => {
+      if (match.beginShot(0)) {
+        projectiles.fire(origin, velocity, 0);
+        syncUiAndMap();
+      }
+    },
   });
   scene.add(bowSystem.group);
 
-  const params = new URLSearchParams(window.location.search);
+  btnCpu.addEventListener('click', () => {
+    soundFX.unlock();
+    renderer.domElement.requestPointerLock();
+    syncUiAndMap();
+  });
+
+  // Desktop placement click on mini-map
+  const tmpRayOrigin = new THREE.Vector3();
+  const tmpRayDir = new THREE.Vector3();
+  const tmpCtrlQuat = new THREE.Quaternion();
+  let lastDesktopPlacementHover = { hit: false, worldX: 0, worldZ: 0, valid: false };
+
+  window.addEventListener('mousedown', (ev) => {
+    if (ev.button !== 0 || playerRig.isInVr || !playerRig.isPointerLocked) return;
+    if (match.canPlayerPlace() && lastDesktopPlacementHover.hit && lastDesktopPlacementHover.valid) {
+      soundFX.unlock();
+      const placed = match.placePlayerBase(
+        lastDesktopPlacementHover.worldX,
+        lastDesktopPlacementHover.worldZ,
+        placementRotation,
+      );
+      if (placed.ok) {
+        soundFX.playClick();
+        applyPatches(
+          placed.patches,
+          lastDesktopPlacementHover.worldX - 4,
+          lastDesktopPlacementHover.worldX + 4,
+          lastDesktopPlacementHover.worldZ - 4,
+          lastDesktopPlacementHover.worldZ + 4,
+        );
+        syncUiAndMap();
+      }
+    }
+  });
+
+  // URL test helpers
+  if (params.get('bino') === '1') {
+    handleAutoPlace();
+    binoculars.setActive(true);
+  }
+  const wantAutoShot = params.get('autoshot') === '1';
+  const wantOvershoot = params.get('overshoot') === '1';
+  if (wantAutoShot || wantOvershoot) {
+    handleAutoPlace();
+  }
+
   if (params.get('view') === 'overview') {
     const centreZ = generated.canyonCenterZ(128);
     const camWorld = new THREE.Vector3(128, 75, centreZ - 70);
@@ -336,17 +498,29 @@ async function init(): Promise<void> {
     } else if (ev.code === 'KeyP') {
       const on = bowSystem.togglePracticeArc();
       vrMenu.setState({ practiceArcOn: on });
-    } else if (ev.code === 'KeyR') {
-      applyNewWind();
+    } else if (ev.code === 'KeyG' && match.canPlayerPlace()) {
+      soundFX.unlock();
+      handleAutoPlace();
+    } else if (ev.code === 'KeyB') {
+      binoculars.toggle();
+      syncUiAndMap();
+    } else if (ev.code === 'KeyZ' && binoculars.isActive) {
+      binoculars.toggleZoom();
+    } else if (ev.code === 'KeyR' && match.canPlayerPlace()) {
+      placementRotation = ((placementRotation + 1) % 4) as 0 | 1 | 2 | 3;
+    } else if (ev.code === 'KeyN') {
+      startNewMatch();
     }
   });
+
+  syncUiAndMap();
 
   let lastTime = performance.now();
   let fpsAccum = 0;
   let fpsFrames = 0;
   let currentFps = 0;
-  let autoShotFired = false;
-  const wantAutoShot = params.get('autoshot') === '1';
+  let testShotFired = false;
+  let lastHudSec = -1;
 
   const stats: DebugStats = {
     fps: 0,
@@ -373,25 +547,154 @@ async function init(): Promise<void> {
     voxelMats.water.uniforms.uTime.value = now * 0.001;
     playerRig.update(dt);
 
+    // Match timer & phase updates
+    const prevPhase = match.phase;
+    const tickRes = match.tick(dt);
+    if (tickRes.phaseChanged && match.phase === 'AI_TURN') {
+      pendingAiShot = match.planAiShot();
+      aiThinkTimer = 1.4;
+      const aiPlat = southPlatforms[pendingAiShot.platformIndex];
+      if (aiPlat) opponentAvatar.setPlatform(aiPlat);
+      syncUiAndMap();
+    } else if (tickRes.phaseChanged || prevPhase !== match.phase) {
+      syncUiAndMap();
+    } else if (match.phase === 'PLAYER_TURN') {
+      const sec = Math.ceil(match.turnTimer);
+      if (sec !== lastHudSec) {
+        lastHudSec = sec;
+        vrMenu.setState({ turnTimer: match.turnTimer });
+        statusEl.textContent = `Your Turn (${sec}s) • You ${match.playerRemaining}/5 • Enemy ${match.aiRemaining}/5`;
+      }
+    }
+
+    // Execute AI turn shot
+    if (match.phase === 'AI_TURN') {
+      if (!pendingAiShot) {
+        pendingAiShot = match.planAiShot();
+        aiThinkTimer = 1.4;
+        const aiPlat = southPlatforms[pendingAiShot.platformIndex];
+        if (aiPlat) opponentAvatar.setPlatform(aiPlat);
+        syncUiAndMap();
+      }
+      aiThinkTimer -= dt;
+      if (aiThinkTimer <= 0 && pendingAiShot) {
+        const shot = pendingAiShot;
+        pendingAiShot = null;
+        if (match.beginShot(1)) {
+          soundFX.playTwang(0.8);
+          projectiles.fire(shot.origin, shot.velocity, 1);
+          syncUiAndMap();
+        }
+      }
+    }
+
+    // VR Menu + Placement raycasting
+    let menuOrMapPointed = vrMenu.isPointed;
     if (playerRig.isInVr) {
       vrMenu.updatePointer(
         playerRig.getRightController(),
         playerRig.isTriggerJustPressed('right'),
       );
+      const rc = playerRig.getRightController();
+      if (match.canPlayerPlace() && rc && !vrMenu.isPointed) {
+        rc.getWorldPosition(tmpRayOrigin);
+        rc.getWorldQuaternion(tmpCtrlQuat);
+        tmpRayDir.set(0, 0, -1).applyQuaternion(tmpCtrlQuat).normalize();
+        const hover = miniMap.updatePlacementRay(
+          tmpRayOrigin,
+          tmpRayDir,
+          generated.world,
+          generated,
+          match.playerBases,
+          true,
+        );
+        if (hover.hit) menuOrMapPointed = true;
+        if (hover.hit && hover.valid && playerRig.isTriggerJustPressed('right')) {
+          const placed = match.placePlayerBase(hover.worldX, hover.worldZ, placementRotation);
+          if (placed.ok) {
+            soundFX.playClick();
+            playerRig.pulseHaptics('right', 0.4, 40);
+            applyPatches(
+              placed.patches,
+              hover.worldX - 4,
+              hover.worldX + 4,
+              hover.worldZ - 4,
+              hover.worldZ + 4,
+            );
+            syncUiAndMap();
+          }
+        }
+      } else {
+        miniMap.updatePlacementRay(
+          tmpRayOrigin,
+          tmpRayDir,
+          generated.world,
+          generated,
+          match.playerBases,
+          false,
+        );
+      }
+    } else if (match.canPlayerPlace() && playerRig.isPointerLocked) {
+      camera.getWorldPosition(tmpRayOrigin);
+      camera.getWorldDirection(tmpRayDir);
+      lastDesktopPlacementHover = miniMap.updatePlacementRay(
+        tmpRayOrigin,
+        tmpRayDir,
+        generated.world,
+        generated,
+        match.playerBases,
+        true,
+      );
+    } else {
+      lastDesktopPlacementHover.hit = false;
+      miniMap.updatePlacementRay(
+        tmpRayOrigin,
+        tmpRayDir,
+        generated.world,
+        generated,
+        match.playerBases,
+        false,
+      );
     }
 
+    bowSystem.setEnabled(
+      match.canPlayerShoot() && !binoculars.isActive && !menuOrMapPointed,
+    );
     bowSystem.update(dt);
     projectiles.update(dt);
     explosionFX.update(dt);
     windFlag.update(now * 0.001);
+    baseHealthBars.sync(match.allBases, camera);
 
-    if (wantAutoShot && !autoShotFired && chunkManager.isInitialMeshDone) {
-      autoShotFired = true;
-      projectiles.fire(
-        { x: spawnPlatform.x + 0.5, y: spawnPlatform.eyeY, z: spawnPlatform.z + 2.5 },
-        { x: 0, y: 17, z: 33 },
-      );
+    // Automated browser verification shot helpers
+    if ((wantAutoShot || wantOvershoot) && !testShotFired && chunkManager.isInitialMeshDone) {
+      testShotFired = true;
+      if (match.beginShot(0)) {
+        if (wantOvershoot) {
+          projectiles.fire(
+            { x: spawnPlatform.x + 0.5, y: spawnPlatform.eyeY, z: spawnPlatform.z + 2.5 },
+            { x: 0, y: 20, z: 58 },
+            0,
+          );
+        } else {
+          projectiles.fire(
+            { x: spawnPlatform.x + 0.5, y: spawnPlatform.eyeY, z: spawnPlatform.z + 2.5 },
+            { x: 0, y: 17, z: 33 },
+            0,
+          );
+        }
+        syncUiAndMap();
+      }
     }
+
+    // Binoculars secondary RT render (strictly before main render)
+    binoculars.renderView(renderer, scene, camera, generated.world, [
+      bowSystem.group,
+      vrMenu.mesh,
+      vrMenu.laserLine,
+      miniMap.group,
+      vrDebugPanel.mesh,
+    ]);
 
     renderer.render(scene, camera);
 
@@ -407,12 +710,13 @@ async function init(): Promise<void> {
     stats.meshingDone = meshingDone;
 
     if (debugVisible) {
-      const windSpeed = Math.hypot(currentWind.x, currentWind.z).toFixed(1);
+      const windSpeed = Math.hypot(match.wind.x, match.wind.z).toFixed(1);
       debugEl.textContent =
         `FPS: ${currentFps}\n` +
         `Draw calls: ${calls}\n` +
         `Triangles: ${triangles.toLocaleString()}\n` +
         `Chunks: ${chunks}/192 (${meshingDone ? 'ready' : 'meshing'})\n` +
+        `Phase: ${match.phase} | Bases: ${match.playerRemaining}/${match.aiRemaining}\n` +
         `Seed: ${seed} (gen ${genMs} ms) | Wind: ${windSpeed} m/s`;
     }
 
@@ -420,7 +724,7 @@ async function init(): Promise<void> {
       `FPS: ${currentFps}`,
       `Calls: ${calls}`,
       `Tris: ${triangles.toLocaleString()}`,
-      `Chunks: ${chunks}/192`,
+      `Phase: ${match.phase}`,
       `Seed: ${seed}`,
     ]);
   });

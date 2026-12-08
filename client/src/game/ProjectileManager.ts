@@ -4,12 +4,21 @@ import {
   MAX_FLIGHT_SECONDS,
   carveCrater,
   stepArrow,
+  type ArrowHitType,
+  type Side,
   type Vec3,
   type VoxelWorld,
 } from '@bombers/shared';
 import type { SoundFX } from '../audio/SoundFX.js';
 import type { ChunkManager } from '../voxel/ChunkManager.js';
 import type { ExplosionFX } from './ExplosionFX.js';
+
+export interface ShotResolvedEvent {
+  hit: Exclude<ArrowHitType, 'none'>;
+  impact: Vec3;
+  shooterSide: Side;
+  distanceMeters: number;
+}
 
 interface ActiveArrow {
   mesh: THREE.Group;
@@ -18,6 +27,7 @@ interface ActiveArrow {
   flightTime: number;
   trailTimer: number;
   seed: number;
+  shooterSide: Side;
 }
 
 export function createBombArrowMesh(): THREE.Group {
@@ -61,6 +71,7 @@ export class ProjectileManager {
   private readonly soundFX: SoundFX;
   private readonly getPlayerPos: () => THREE.Vector3;
   private readonly onExplosion?: (impact: Vec3, distanceMeters: number) => void;
+  private readonly onShotResolved?: (ev: ShotResolvedEvent) => void;
   private wind: Vec3 = { x: 0, y: 0, z: 0 };
   private accumulator = 0;
   private shotCounter = 0;
@@ -72,6 +83,7 @@ export class ProjectileManager {
     soundFX: SoundFX;
     getPlayerPos: () => THREE.Vector3;
     onExplosion?: (impact: Vec3, distanceMeters: number) => void;
+    onShotResolved?: (ev: ShotResolvedEvent) => void;
   }) {
     this.world = opts.world;
     this.chunkManager = opts.chunkManager;
@@ -79,6 +91,7 @@ export class ProjectileManager {
     this.soundFX = opts.soundFX;
     this.getPlayerPos = opts.getPlayerPos;
     this.onExplosion = opts.onExplosion;
+    this.onShotResolved = opts.onShotResolved;
     this.group.name = 'Projectiles';
   }
 
@@ -94,7 +107,7 @@ export class ProjectileManager {
     return { ...this.wind };
   }
 
-  fire(origin: Vec3, velocity: Vec3): void {
+  fire(origin: Vec3, velocity: Vec3, shooterSide: Side = 0): void {
     const mesh = createBombArrowMesh();
     mesh.position.set(origin.x, origin.y, origin.z);
     const lookTarget = new THREE.Vector3(
@@ -113,6 +126,7 @@ export class ProjectileManager {
       flightTime: 0,
       trailTimer: 0,
       seed: this.shotCounter * 97 + 13,
+      shooterSide,
     });
   }
 
@@ -154,6 +168,8 @@ export class ProjectileManager {
       arrow.vel = res.nextVel;
 
       if (res.hit !== 'none' || arrow.flightTime >= MAX_FLIGHT_SECONDS) {
+        const hitType: Exclude<ArrowHitType, 'none'> =
+          res.hit === 'none' ? 'timeout' : res.hit;
         const impact = res.impact ?? arrow.pos;
         this.group.remove(arrow.mesh);
         this.arrows.splice(i, 1);
@@ -161,17 +177,31 @@ export class ProjectileManager {
         const pPos = this.getPlayerPos();
         const dist = Math.hypot(impact.x - pPos.x, impact.y - pPos.y, impact.z - pPos.z);
 
-        if (res.hit === 'terrain') {
+        if (hitType === 'terrain') {
           const crater = carveCrater(this.world, impact, 4.5, arrow.seed);
           this.chunkManager.patchWorkers(crater.patches);
           this.chunkManager.enqueueDirty();
           this.explosionFX.spawnExplosion(impact, crater.removed);
           this.soundFX.playExplosion(dist);
           this.onExplosion?.(impact, dist);
-        } else if (res.hit === 'water') {
+        } else if (hitType === 'water') {
           this.explosionFX.spawnSplash(impact);
           this.soundFX.playSplash(dist);
+        } else if (hitType === 'oob') {
+          this.explosionFX.spawnBoundaryRipple(
+            impact,
+            res.oobNormal ?? { x: 0, y: 0, z: -1 },
+          );
+          this.soundFX.playExplosion(dist * 1.2);
+          this.onExplosion?.(impact, dist);
         }
+
+        this.onShotResolved?.({
+          hit: hitType,
+          impact,
+          shooterSide: arrow.shooterSide,
+          distanceMeters: dist,
+        });
       }
     }
   }

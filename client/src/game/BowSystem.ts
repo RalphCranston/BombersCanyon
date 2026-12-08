@@ -28,11 +28,13 @@ export class BowSystem {
   private readonly isMenuPointed: () => boolean;
 
   private drawing = false;
+  private enabled = true;
   private drawMeters = MIN_DRAW_METERS;
   private lastCreakNotch = 0;
   private desktopMouseDown = false;
   private desktopKeyDown = false;
   private practiceArc = false;
+  private readonly onFire?: (origin: Vec3, velocity: Vec3) => void;
 
   private readonly tmpBowPos = new THREE.Vector3();
   private readonly tmpHandPos = new THREE.Vector3();
@@ -47,11 +49,13 @@ export class BowSystem {
     projectiles: ProjectileManager;
     soundFX: SoundFX;
     isMenuPointed: () => boolean;
+    onFire?: (origin: Vec3, velocity: Vec3) => void;
   }) {
     this.playerRig = opts.playerRig;
     this.projectiles = opts.projectiles;
     this.soundFX = opts.soundFX;
     this.isMenuPointed = opts.isMenuPointed;
+    this.onFire = opts.onFire;
     this.group.name = 'BowSystem';
 
     // Build recurve bow along Y axis, pointing -Z
@@ -140,6 +144,15 @@ export class BowSystem {
     });
   }
 
+  setEnabled(enabled: boolean): void {
+    this.enabled = enabled;
+    if (!enabled) {
+      this.drawing = false;
+      this.updateVisualPull(0);
+      this.arcMesh.visible = false;
+    }
+  }
+
   get practiceArcEnabled(): boolean {
     return this.practiceArc;
   }
@@ -162,6 +175,11 @@ export class BowSystem {
   }
 
   update(dt: number): void {
+    if (!this.enabled) {
+      this.bowRoot.visible = false;
+      this.arcMesh.visible = false;
+      return;
+    }
     if (this.playerRig.isInVr) {
       this.updateVr(dt);
     } else {
@@ -333,7 +351,12 @@ export class BowSystem {
 
   private fireShot(origin: THREE.Vector3, velocity: Vec3): void {
     this.soundFX.playTwang(this.drawProgress);
-    this.projectiles.fire({ x: origin.x, y: origin.y, z: origin.z }, velocity);
+    const org: Vec3 = { x: origin.x, y: origin.y, z: origin.z };
+    if (this.onFire) {
+      this.onFire(org, velocity);
+    } else {
+      this.projectiles.fire(org, velocity, 0);
+    }
   }
 
   private updatePracticeArc(origin: THREE.Vector3, vel: Vec3): void {

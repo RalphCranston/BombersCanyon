@@ -11,7 +11,7 @@ export class PlayerRig {
 
   private readonly keys = new Set<string>();
   private yaw = 0;
-  private pitch = -0.18;
+  private pitch = -0.05;
   private pointerLocked = false;
   private inVr = false;
 
@@ -22,6 +22,9 @@ export class PlayerRig {
 
   private leftStickWasPressed = false;
   private menuBtnWasPressed = false;
+  private binoBtnWasPressed = false;
+  private rotateBtnWasPressed = false;
+  private stickZoomCooldown = 0;
   private rightTriggerNow = false;
   private rightTriggerPrev = false;
 
@@ -34,6 +37,9 @@ export class PlayerRig {
   private readonly debugPanel: VrDebugPanel;
   private readonly renderer: THREE.WebGLRenderer;
   private readonly onToggleMenu?: () => void;
+  private readonly onToggleBinoculars?: () => void;
+  private readonly onToggleBinoZoom?: () => void;
+  private readonly onRotatePlacement?: () => void;
 
   constructor(opts: {
     renderer: THREE.WebGLRenderer;
@@ -42,6 +48,9 @@ export class PlayerRig {
     debugPanel: VrDebugPanel;
     crosshairEl: HTMLElement;
     onToggleMenu?: () => void;
+    onToggleBinoculars?: () => void;
+    onToggleBinoZoom?: () => void;
+    onRotatePlacement?: () => void;
     onSessionStart?: () => void;
     onSessionEnd?: () => void;
   }) {
@@ -50,6 +59,9 @@ export class PlayerRig {
     this.currentPlatform = opts.spawnPlatform;
     this.debugPanel = opts.debugPanel;
     this.onToggleMenu = opts.onToggleMenu;
+    this.onToggleBinoculars = opts.onToggleBinoculars;
+    this.onToggleBinoZoom = opts.onToggleBinoZoom;
+    this.onRotatePlacement = opts.onRotatePlacement;
 
     this.applyPlatformPose(this.currentPlatform);
     this.camera.rotation.order = 'YXZ';
@@ -219,7 +231,7 @@ export class PlayerRig {
 
   private resetDesktopCamera(): void {
     this.yaw = 0;
-    this.pitch = -0.18;
+    this.pitch = -0.05;
     this.camera.position.set(0, PLAYER_EYE_HEIGHT, 0);
     this.applyDesktopRotation();
   }
@@ -250,7 +262,7 @@ export class PlayerRig {
     }
 
     if (this.inVr) {
-      this.pollVrButtons();
+      this.pollVrButtons(dt);
       return;
     }
 
@@ -275,12 +287,13 @@ export class PlayerRig {
     }
   }
 
-  private pollVrButtons(): void {
+  private pollVrButtons(dt: number): void {
     const session = this.renderer.xr.getSession();
     if (!session) return;
 
     this.rightTriggerPrev = this.rightTriggerNow;
     this.rightTriggerNow = false;
+    if (this.stickZoomCooldown > 0) this.stickZoomCooldown -= dt;
 
     for (const source of session.inputSources) {
       if (source.handedness === 'left') {
@@ -303,7 +316,30 @@ export class PlayerRig {
         this.menuBtnWasPressed = menuPressed;
       } else if (source.handedness === 'right') {
         this.rightInputSource = source;
-        this.rightTriggerNow = Boolean(source.gamepad?.buttons[0]?.pressed);
+        const gp = source.gamepad;
+        this.rightTriggerNow = Boolean(gp?.buttons[0]?.pressed);
+        if (!gp) continue;
+
+        // Button 5 (B) -> Binoculars toggle
+        const bPressed = Boolean(gp.buttons[5]?.pressed);
+        if (bPressed && !this.binoBtnWasPressed) {
+          this.onToggleBinoculars?.();
+        }
+        this.binoBtnWasPressed = bPressed;
+
+        // Button 4 (A) -> Rotate placement ghost
+        const aPressed = Boolean(gp.buttons[4]?.pressed);
+        if (aPressed && !this.rotateBtnWasPressed) {
+          this.onRotatePlacement?.();
+        }
+        this.rotateBtnWasPressed = aPressed;
+
+        // Right thumbstick Y flick -> toggle 4x / 8x zoom
+        const stickY = gp.axes[3] ?? 0;
+        if (Math.abs(stickY) > 0.65 && this.stickZoomCooldown <= 0) {
+          this.stickZoomCooldown = 0.35;
+          this.onToggleBinoZoom?.();
+        }
       }
     }
   }
