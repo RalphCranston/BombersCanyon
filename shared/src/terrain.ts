@@ -80,26 +80,31 @@ export function generateWorld(seed: number): GeneratedWorld {
       const floorH = 8 + Math.round(fbm2D(canyonSeed.noise2D, x * 0.04, z * 0.04, 2) * 1.2);
 
       let h: number;
+      const floorEdge =
+        riverHalfWidth + 10 + 4 * fbm2D(canyonSeed.noise2D, x * 0.025, side * 7.1, 2);
       if (dist <= riverHalfWidth) {
         const bedDip = 1.5 * (1 - dist / riverHalfWidth);
         h = Math.max(5, Math.round(floorH - bedDip));
+      } else if (dist <= floorEdge) {
+        const bankT = (dist - riverHalfWidth) / Math.max(1, floorEdge - riverHalfWidth);
+        h = Math.round(floorH + 3 * smoothstep(0, 1, bankT));
       } else if (dist < hw) {
-        const t = (dist - riverHalfWidth) / Math.max(1, hw - riverHalfWidth);
-        // Terraced stepped canyon walls (4-6 steps with noise-varied ledges)
-        const numSteps = 4 + Math.floor((0.5 + 0.5 * sNoise(x * 0.018, side * 13.7)) * 2.5);
+        const t = (dist - floorEdge) / Math.max(1, hw - floorEdge);
+        // 2-3 dramatic cliff tiers with steep rock risers and occasional ledges
+        const numSteps = 2 + Math.floor((0.5 + 0.5 * sNoise(x * 0.016, side * 13.7)) * 1.9);
         const warpedT = clamp(
-          t + 0.06 * fbm2D(sNoise, x * 0.03, z * 0.03, 2),
+          t + 0.05 * fbm2D(sNoise, x * 0.03, z * 0.03, 2),
           0,
           1,
         );
         const scaled = warpedT * numSteps;
         const stepIdx = Math.floor(scaled);
         const frac = scaled - stepIdx;
-        // Steep cliff risers, flat-ish ledges
-        const steepFrac = smoothstep(0.18, 0.42, frac);
+        const steepFrac = smoothstep(0.06, 0.18, frac);
         const terracedT = (stepIdx + steepFrac) / numSteps;
-        const profile = 0.72 * terracedT + 0.28 * smoothstep(0, 1, warpedT);
-        h = Math.round(floorH + (plateauH - floorH) * profile);
+        const rawProfile = 0.85 * terracedT + 0.15 * smoothstep(0, 1, warpedT);
+        const profile = Math.pow(clamp(rawProfile, 0, 1), 0.85);
+        h = Math.round(floorH + 3 + (plateauH - (floorH + 3)) * profile);
       } else {
         h = Math.round(plateauH);
       }
@@ -172,12 +177,12 @@ export function generateWorld(seed: number): GeneratedWorld {
       const px = PLATFORM_X[index];
       const cz = centerArr[px];
       const hw = hwArr[px];
-      // Place pad on the canyon rim edge overlooking the gorge
-      const rawZ = side === 0 ? Math.floor(cz - hw) - 2 : Math.ceil(cz + hw) + 2;
+      // Place pad right on the canyon rim overlooking the gorge
+      const rawZ = side === 0 ? Math.floor(cz - hw) : Math.ceil(cz + hw);
       const pz = clamp(rawZ, 6, WORLD_Z - 7);
       const floorY = clamp(heights[pz * WORLD_X + px], 32, WORLD_Y - 12);
 
-      // Flatten 7x7 pad to floorY
+      // Flatten 7x7 pad to floorY and ensure unobstructed sightline toward canyon
       for (let dz = -3; dz <= 3; dz++) {
         for (let dx = -3; dx <= 3; dx++) {
           const wx = px + dx;
@@ -195,6 +200,22 @@ export function generateWorld(seed: number): GeneratedWorld {
             world.set(wx, y, wz, BlockId.AIR, false);
           }
           heights[wz * WORLD_X + wx] = floorY;
+        }
+      }
+
+      const dirSign = side === 0 ? 1 : -1;
+      for (let step = 4; step <= 8; step++) {
+        const wz = pz + dirSign * step;
+        if (wz < 0 || wz >= WORLD_Z) continue;
+        for (let dx = -3; dx <= 3; dx++) {
+          const wx = px + dx;
+          if (wx < 0 || wx >= WORLD_X) continue;
+          for (let y = floorY + 1; y < WORLD_Y; y++) {
+            world.set(wx, y, wz, BlockId.AIR, false);
+          }
+          if (heights[wz * WORLD_X + wx] > floorY) {
+            heights[wz * WORLD_X + wx] = floorY;
+          }
         }
       }
 
